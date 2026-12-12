@@ -1,0 +1,18 @@
+# The operator with the images that test/e2e/run.sh builds and loads.
+resources:
+  - ../../../config/default
+images:
+  - name: keel-operator
+    newName: localhost/keel-operator
+    newTag: e2e
+patches:
+  - target:
+      kind: Deployment
+      name: keel-operator
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --tools-image=docker.io/library/busybox:1.37-musl
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --kv-extra-args=--allow-crash

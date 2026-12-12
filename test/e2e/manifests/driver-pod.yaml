@@ -1,0 +1,26 @@
+# The driver runs once. It writes /results/exit when it ends and then waits,
+# so that run.sh can copy /results out with kubectl cp.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: keel-e2e-driver
+  namespace: keel-e2e
+spec:
+  serviceAccountName: keel-e2e
+  restartPolicy: Never
+  containers:
+    - name: driver
+      image: localhost/keel-e2e:e2e
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c"]
+      args:
+        - /usr/local/bin/keel-e2e --out=/results $(DRIVER_ARGS); echo $? > /results/exit; sleep 86400
+      env:
+        - name: DRIVER_ARGS
+          value: "--upgrade-image=localhost/keel-kv:e2e-v2"
+      volumeMounts:
+        - name: results
+          mountPath: /results
+  volumes:
+    - name: results
+      emptyDir: {}

@@ -1,0 +1,14 @@
+# Multi-stage build of a static keel-operator binary.
+FROM golang:1.27 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY api/ api/
+COPY internal/ internal/
+COPY cmd/keel-operator/ cmd/keel-operator/
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/keel-operator ./cmd/keel-operator
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/keel-operator /keel-operator
+USER 65532:65532
+ENTRYPOINT ["/keel-operator"]

@@ -1,0 +1,17 @@
+keel-kv 2026/12/10 17:09:18.930269 INFO: 2 switched to configuration voters=(1 2 3)
+keel-kv 2026/12/10 17:09:18.930378 INFO: 2 became follower at term 224
+keel-kv 2026/12/10 17:09:18.930386 INFO: newRaft 2 [peers: [1,2,3], term: 224, commit: 109004, applied: 100006, lastindex: 109010, lastterm: 224]
+keel-kv 2026/12/10 17:09:18.930662 node 2: client http://[::]:8080, peer http://[::]:2380, data /data
+keel-kv 2026/12/10 17:09:18.993905 INFO: raft.node: 2 elected leader 1 at term 224
+keel-kv 2026/12/10 17:09:19.747449 INFO: 2 [term 224] received MsgTimeoutNow from 1 and starts an election to get leadership.
+keel-kv 2026/12/10 17:09:19.747463 INFO: 2 is starting a new election at term 224
+keel-kv 2026/12/10 17:09:19.747498 INFO: 2 became candidate at term 225
+keel-kv 2026/12/10 17:09:19.747519 INFO: 2 [logterm: 224, index: 109156] sent MsgVote request to 1 at term 225
+keel-kv 2026/12/10 17:09:19.747526 INFO: 2 [logterm: 224, index: 109156] sent MsgVote request to 3 at term 225
+keel-kv 2026/12/10 17:09:19.747532 INFO: raft.node: 2 lost leader 1 at term 225
+keel-kv 2026/12/10 17:09:19.761318 INFO: 2 received MsgVoteResp from 2 at term 225
+keel-kv 2026/12/10 17:09:19.761340 INFO: 2 has received 1 MsgVoteResp votes and 0 vote rejections
+keel-kv 2026/12/10 17:09:19.771868 INFO: 2 received MsgVoteResp from 1 at term 225
+keel-kv 2026/12/10 17:09:19.771894 INFO: 2 has received 2 MsgVoteResp votes and 0 vote rejections
+keel-kv 2026/12/10 17:09:19.771927 INFO: 2 became leader at term 225
+keel-kv 2026/12/10 17:09:19.771946 INFO: raft.node: 2 elected leader 2 at term 225

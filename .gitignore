@@ -1,0 +1,8 @@
+bin/
+bin
+cover.out
+/keel-kv
+/failover-bench
+/keel-operator
+data/
+test/e2e/.stage/

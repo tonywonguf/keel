@@ -1,0 +1,7 @@
+# keel-kv image from a prebuilt static binary (test/e2e/build.sh makes it).
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY keel-kv /usr/local/bin/keel-kv
+USER nonroot:nonroot
+EXPOSE 8080 2380
+ENTRYPOINT ["/usr/local/bin/keel-kv"]
+CMD ["--data-dir=/data"]

@@ -1,0 +1,53 @@
+apiVersion: keel.tonywonguf.dev/v1alpha1
+kind: KVCluster
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"keel.tonywonguf.dev/v1alpha1","kind":"KVCluster","metadata":{"annotations":{},"name":"kv","namespace":"keel-e2e"},"spec":{"image":"localhost/keel-kv:e2e","replicas":3,"resources":{"limits":{"memory":"512Mi"},"requests":{"cpu":"100m","memory":"64Mi"}},"storage":{"size":"256Mi"}}}
+  creationTimestamp: "2026-12-10T16:46:35Z"
+  generation: 4
+  name: kv
+  namespace: keel-e2e
+  resourceVersion: "21148"
+  uid: 56446141-91fa-42b2-a521-5a1901d6efcb
+spec:
+  image: localhost/keel-kv:e2e-v2
+  replicas: 3
+  resources:
+    limits:
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi
+  storage:
+    size: 256Mi
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-10T17:06:00Z"
+    message: cluster settled
+    observedGeneration: 4
+    reason: Quorum
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-12-10T17:09:19Z"
+    message: cluster settled
+    observedGeneration: 4
+    reason: Running
+    status: "False"
+    type: Progressing
+  leader: 2
+  members:
+  - id: 1
+    peerURL: http://kv-0.kv-peer.keel-e2e.svc:2380
+    ready: true
+  - id: 2
+    peerURL: http://kv-1.kv-peer.keel-e2e.svc:2380
+    ready: true
+  - id: 3
+    peerURL: http://kv-2.kv-peer.keel-e2e.svc:2380
+    ready: true
+  observedGeneration: 4
+  phase: Running
+  readyReplicas: 3
+  replicas: 3
+  term: 225

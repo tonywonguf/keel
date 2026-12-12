@@ -1,0 +1,5 @@
+# keel-operator image from a prebuilt static binary.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY keel-operator /keel-operator
+USER 65532:65532
+ENTRYPOINT ["/keel-operator"]

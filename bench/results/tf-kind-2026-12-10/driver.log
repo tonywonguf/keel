@@ -1,0 +1,51 @@
+2026/12/10 18:37:08.323644 === phase basic
+2026/12/10 18:37:33.037074 basic: ok
+2026/12/10 18:37:33.037422 === phase kills
+2026/12/10 18:37:37.492332 kills 1: leader 2 -> 1 dead 75ms leader 75ms ack 119ms (dead->ack 44ms) gap 65ms healthy 2436ms 
+2026/12/10 18:37:41.672907 kills 2: leader 1 -> 2 dead 74ms leader 74ms ack 116ms (dead->ack 43ms) gap 74ms healthy 2169ms 
+2026/12/10 18:37:46.593536 kills 3: leader 2 -> 3 dead 72ms leader 73ms ack 103ms (dead->ack 31ms) gap 64ms healthy 2908ms 
+2026/12/10 18:37:50.583408 kills 4: leader 3 -> 2 dead 122ms leader 123ms ack 176ms (dead->ack 54ms) gap 80ms healthy 1980ms 
+2026/12/10 18:37:54.797818 kills 5: leader 2 -> 1 dead 120ms leader 121ms ack 147ms (dead->ack 27ms) gap 59ms healthy 2202ms 
+2026/12/10 18:37:59.747165 kills 6: leader 1 -> 3 dead 72ms leader 72ms ack 132ms (dead->ack 60ms) gap 70ms healthy 2938ms 
+2026/12/10 18:38:04.764411 kills 7: leader 3 -> 2 dead 121ms leader 122ms ack 187ms (dead->ack 66ms) gap 85ms healthy 3005ms 
+2026/12/10 18:38:08.690397 kills 8: leader 2 -> 3 dead 70ms leader 71ms ack 119ms (dead->ack 49ms) gap 59ms healthy 1914ms 
+2026/12/10 18:38:12.673598 kills 9: leader 3 -> 1 dead 74ms leader 75ms ack 150ms (dead->ack 76ms) gap 61ms healthy 1973ms 
+2026/12/10 18:38:16.753285 kills 10: leader 1 -> 3 dead 135ms leader 136ms ack 194ms (dead->ack 58ms) gap 72ms healthy 1986ms 
+2026/12/10 18:38:20.717452 kills 11: leader 3 -> 2 dead 122ms leader 123ms ack 161ms (dead->ack 40ms) gap 57ms healthy 1954ms 
+2026/12/10 18:38:24.942229 kills 12: leader 2 -> 3 dead 123ms leader 124ms ack 157ms (dead->ack 34ms) gap 65ms healthy 2213ms 
+2026/12/10 18:38:29.925633 kills 13: leader 3 -> 1 dead 71ms leader 72ms ack 159ms (dead->ack 88ms) gap 75ms healthy 2971ms 
+2026/12/10 18:38:34.921092 kills 14: leader 1 -> 3 dead 74ms leader 75ms ack 179ms (dead->ack 105ms) gap 94ms healthy 2985ms 
+2026/12/10 18:38:38.872668 kills 15: leader 3 -> 1 dead 124ms leader 124ms ack 150ms (dead->ack 27ms) gap 61ms healthy 1941ms 
+2026/12/10 18:38:42.859029 kills 16: leader 1 -> 3 dead 76ms leader 77ms ack 166ms (dead->ack 90ms) gap 124ms healthy 1975ms 
+2026/12/10 18:38:46.853512 kills 17: leader 3 -> 2 dead 124ms leader 124ms ack 165ms (dead->ack 41ms) gap 76ms healthy 1983ms 
+2026/12/10 18:38:51.057733 kills 18: leader 2 -> 1 dead 71ms leader 72ms ack 138ms (dead->ack 67ms) gap 57ms healthy 2187ms 
+2026/12/10 18:38:55.977887 kills 19: leader 1 -> 3 dead 75ms leader 76ms ack 98ms (dead->ack 23ms) gap 71ms healthy 2909ms 
+2026/12/10 18:38:59.953049 kills 20: leader 3 -> 2 dead 72ms leader 73ms ack 168ms (dead->ack 96ms) gap 89ms healthy 1965ms 
+2026/12/10 18:39:01.006247 kills: reading back 4316 acknowledged probes
+2026/12/10 18:39:02.567488 kills: porcupine on 10176 ops (time limit 10m0s)
+2026/12/10 18:39:02.575264 kills: porcupine Ok in 8 ms; ops {Total:10176 OK:map[cas:3019 get:4090 put:3029] Unknown:map[cas:18 put:20]}
+2026/12/10 18:39:02.575959 === phase crashes
+2026/12/10 18:39:07.986690 crashes 1: leader 2 -> 3 dead 10ms leader 1048ms ack 1058ms (dead->ack 1048ms) gap 1046ms healthy 3391ms 
+2026/12/10 18:39:13.988489 crashes 2: leader 3 -> 2 dead 3ms leader 1391ms ack 1401ms (dead->ack 1399ms) gap 1392ms healthy 3990ms 
+2026/12/10 18:39:19.152315 crashes 3: leader 2 -> 3 dead 7ms leader 1047ms ack 1065ms (dead->ack 1058ms) gap 1080ms healthy 3153ms 
+2026/12/10 18:39:25.178517 crashes 4: leader 3 -> 1 dead 10ms leader 1147ms ack 1161ms (dead->ack 1151ms) gap 1158ms healthy 4015ms 
+2026/12/10 18:39:31.077500 crashes 5: leader 1 -> 2 dead 6ms leader 1270ms ack 1290ms (dead->ack 1283ms) gap 1314ms healthy 3887ms 
+2026/12/10 18:39:37.309096 crashes 6: leader 2 -> 3 dead 13ms leader 1106ms ack 1126ms (dead->ack 1114ms) gap 1116ms healthy 4219ms 
+2026/12/10 18:40:34.135596 crashes 7: leader 3 -> 2 dead 9ms leader 1792ms ack 1810ms (dead->ack 1801ms) gap 1825ms healthy 54815ms 
+2026/12/10 18:40:39.477118 crashes 8: leader 2 -> 3 dead 10ms leader 1125ms ack 1138ms (dead->ack 1128ms) gap 1171ms healthy 3238ms 
+2026/12/10 18:40:45.479755 crashes 9: leader 3 -> 2 dead 3ms leader 1367ms ack 1393ms (dead->ack 1390ms) gap 1417ms healthy 3992ms 
+2026/12/10 18:40:51.491596 crashes 10: leader 2 -> 3 dead 4ms leader 1126ms ack 1141ms (dead->ack 1137ms) gap 1133ms healthy 4000ms 
+2026/12/10 18:40:57.493720 crashes 11: leader 3 -> 1 dead 6ms leader 1642ms ack 1653ms (dead->ack 1647ms) gap 1665ms healthy 3990ms 
+2026/12/10 18:41:03.528080 crashes 12: leader 1 -> 3 dead 8ms leader 1144ms ack 1157ms (dead->ack 1149ms) gap 1157ms healthy 4021ms 
+2026/12/10 18:41:09.500527 crashes 13: leader 3 -> 1 dead 3ms leader 1079ms ack 1102ms (dead->ack 1099ms) gap 1122ms healthy 3960ms 
+2026/12/10 18:41:15.565819 crashes 14: leader 1 -> 2 dead 7ms leader 1711ms ack 1724ms (dead->ack 1716ms) gap 1738ms healthy 4053ms 
+2026/12/10 18:41:21.754240 crashes 15: leader 2 -> 1 dead 4ms leader 1302ms ack 1320ms (dead->ack 1315ms) gap 1327ms healthy 4177ms 
+2026/12/10 18:41:28.746769 crashes 16: leader 1 -> 2 dead 7ms leader 1854ms ack 1880ms (dead->ack 1873ms) gap 1902ms healthy 4981ms 
+2026/12/10 18:41:34.725267 crashes 17: leader 2 -> 3 dead 8ms leader 1585ms ack 1611ms (dead->ack 1603ms) gap 1610ms healthy 3959ms 
+2026/12/10 18:41:40.868258 crashes 18: leader 3 -> 2 dead 7ms leader 1514ms ack 1525ms (dead->ack 1517ms) gap 1525ms healthy 4129ms 
+2026/12/10 18:41:46.699688 crashes 19: leader 2 -> 1 dead 3ms leader 1206ms ack 1224ms (dead->ack 1221ms) gap 1259ms healthy 3819ms 
+2026/12/10 18:41:52.814854 crashes 20: leader 1 -> 3 dead 12ms leader 1503ms ack 1512ms (dead->ack 1500ms) gap 1498ms healthy 4101ms 
+2026/12/10 18:41:53.185048 crashes: reading back 7179 acknowledged probes
+2026/12/10 18:41:58.592570 crashes: porcupine on 18668 ops (time limit 10m0s)
+2026/12/10 18:41:58.614602 crashes: porcupine Ok in 22 ms; ops {Total:18668 OK:map[cas:5440 get:7611 put:5529] Unknown:map[cas:38 put:50]}
+2026/12/10 18:41:58.618973 === done; failures: 0

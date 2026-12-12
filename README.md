@@ -1,0 +1,359 @@
+# keel
+
+keel is a replicated key-value store and a Kubernetes operator that runs it.
+
+- **keel-kv** is the store. It uses the raft library of etcd
+  ([etcd-io/raft](https://github.com/etcd-io/raft) v3.7.0), with its own
+  write-ahead log, snapshots and an HTTP API.
+- **keel-operator** manages a `KVCluster` custom resource. It creates a
+  StatefulSet, Services and a PodDisruptionBudget, changes the raft
+  membership one member at a time when you scale, and does a rolling upgrade
+  that moves leadership away from a pod before it restarts it.
+
+This README gives only numbers that a test measured. Each number names its
+file. The [known limits](#known-limits) section says what is not tested.
+
+## Results
+
+### Kubernetes (kind), 2026-12-10
+
+Machine: AMD Ryzen 7 4800H with Radeon Graphics, 16 hardware threads, Linux 6.12.118+deb13-amd64, rootless
+podman 5.4.2, kind v0.30.0, Kubernetes v1.34.0 (1 control plane and 3
+workers, all on this one machine). A 3-member KVCluster. Method:
+[docs/e2e.md](docs/e2e.md). Raw data and summary:
+[bench/results/e2e-kind-2026-12-10](bench/results/e2e-kind-2026-12-10).
+
+Failover is the time from the fault to the first acknowledged write that was
+sent after the old leader stopped answering. Writes go through the client
+Service.
+
+| Fault | Count | p50 | p90 | p99 | max |
+|---|---|---|---|---|---|
+| Leader crash (process exits at once, no hand-off) | 100 | 1.22 s | 1.72 s | 2.95 s | 3.11 s |
+| Leader pod force-delete (`--grace-period=0 --force`) | 100 | 178 ms | 303 ms | 343 ms | 352 ms |
+| Leader isolated by the fault injector (time to first write) | 20 | 1.31 s | 1.68 s | 1.86 s | 1.86 s |
+
+The two kill rows differ for a reason. A force-delete removes the pod object
+at once, but the kubelet still stops the container with SIGTERM, and keel-kv
+hands off leadership on SIGTERM. So the force-delete row measures a graceful
+hand-off. The crash row is the real failure case: the followers wait for the
+election timeout (1 to 2 s with the default 100 ms tick).
+
+The crash tail is above 2 s. In the 2 slowest rounds, the election itself
+took 2.90 s and 3.06 s (`kill_to_leader_ms` in `summary.json`). A split vote
+(a first election with no winner, then a second election timeout) can cause
+this, but the run did not record the term of the new leader, so the cause is
+not proven. After a crash, the time until all 3 members were healthy again
+was p50 4.0 s and max 44.8 s. The max is one round: the replacement pod took
+that long to come back. The run did not record why.
+
+Other results of the same run:
+
+- Scale 3 to 5: 13.6 s until 5 members were healthy and the leader
+  reported members 1 to 5. Scale 5 to 3: 0.33 s until members 1 to
+  3 remained (the removed pods terminate after that). PVCs of removed
+  members were deleted.
+- Rolling upgrade (image tag change) under load: 9.3 s, 1
+  leader change(s) (leader sequence 1 then 2).
+- Isolated leader: a new leader in p50 1.26 s (max
+  1.82 s); the isolated leader stepped down in p50
+  1.65 s (max 1.98 s).
+- Acknowledged writes lost: 0 of 56669 acknowledged probe writes
+  (all phases), each read back with a linearizable read.
+- Linearizability: porcupine found every recorded history linearizable:
+  kills 41821 operations; crashes 40648 operations; partitions 4815 operations; upgrade 1139 operations. Each check took less than 0.1 s.
+
+A second, shorter run on the 1-node cluster of the Terraform module (same
+machine, `--phases=basic,kills,crashes --kills=20`, results in
+[bench/results/tf-kind-2026-12-10](bench/results/tf-kind-2026-12-10)):
+leader crash, 20 rounds, kill to first ack p50 1.29 s, p90 1.72 s, max
+1.88 s; leader pod force-delete, 20 rounds, p50 150 ms, p90 179 ms, max
+194 ms; 0 of 11495 acknowledged probe writes lost; porcupine Ok on 10176
+and 18668 operations.
+
+### Loopback, one process (2026-12-10)
+
+`cmd/failover-bench` runs a cluster in one process on loopback and kills the
+leader (the node stops; no hand-off). AMD Ryzen 5 3600 (12 threads), Linux
+7.3, default ticks. Files: [bench/results](bench/results).
+
+| Cluster | Kills | p50 | p90 | p99 | max | File |
+|---|---|---|---|---|---|---|
+| 3 nodes | 60 | 1.21 s | 1.61 s | 1.84 s | 1.84 s | [failover-2026-12-10-3nodes.txt](bench/results/failover-2026-12-10-3nodes.txt) |
+| 5 nodes | 50 | 1.06 s | 1.33 s | 1.50 s | 1.50 s | [failover-2026-12-10-5nodes.txt](bench/results/failover-2026-12-10-5nodes.txt) |
+| 3 nodes, 10 ms tick | 50 | 132 ms | 167 ms | 360 ms | 360 ms | [failover-2026-12-10-3nodes-tick10ms.txt](bench/results/failover-2026-12-10-3nodes-tick10ms.txt) |
+
+Failover is almost all election timeout. Followers must miss heartbeats for a
+full randomized timeout before they campaign.
+
+### Monitoring
+
+![Grafana dashboard during the failover load](docs/grafana.png)
+
+The screenshot is from Grafana in the cluster that `deploy/terraform`
+created on the kind test host (1 kind node), taken with headless Chromium on
+2026-12-10 while the e2e driver ran its leader kill and leader crash phases
+against that cluster (`--phases=basic,kills,crashes --kills=20`). The
+spikes in leader changes and request latency are the kills and crashes. The
+operator action panel shows only reconciles, because this load does not
+scale or upgrade the cluster.
+
+### Test quality
+
+Mutation testing with gremlins on `internal/kv`, `internal/controller` and
+`internal/kvclient`: efficacy 87.6%, 97.6% and 100%
+(360 killed and 35 lived mutants in total, 91.1%). The gate was 80% per
+package. The run also covered `internal/history` (100%) and
+`internal/e2e` (82.6%). The 50 survivors of all five packages are 25
+equivalent mutants, 21 tuning values (timeouts, ratios, limits) and 4 gaps:
+1 has a test now, 2 need a file layer that can drop unsynced writes
+(fsync), and 1 is an early return after a snapshot restore that raft hides
+because it resends lost messages. Machine: a desktop (AMD Ryzen 5 3600),
+gremlins with 2 workers, `nice -n 19` and a 4 GB memory cap. Details and the triage of every
+survivor: [docs/mutation.md](docs/mutation.md).
+
+## keel-kv: the store
+
+Each node keeps the raft log in memory and on disk: an append-only WAL (one
+CRC32C per record, fsync before raft messages leave the node) and snapshot
+files. A restart recovers the snapshot, the HardState and the log. Every
+`--snapshot-every` applied entries the node takes a snapshot, compacts the
+in-memory log (it keeps half an interval for slow followers) and rewrites the
+WAL. A torn last WAL record (a crash in the middle of a write) is dropped. A
+whole record with a bad CRC stops the start with an error.
+
+Raft runs with PreVote and CheckQuorum. A leader that loses its quorum steps
+down, and a partitioned node cannot disturb the cluster when it returns.
+
+### Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--id` | | node ID, > 0 |
+| `--client-addr` | `:8080` | client API |
+| `--peer-addr` | `:2380` | raft traffic (`POST /raft/message`, protobuf) |
+| `--peers` | | all members, this node too: `1=http://kv-0.kv.ns.svc:2380,2=...` |
+| `--join` | false | start as a new member of a running cluster (call `/members/add` first) |
+| `--data-dir` | `data` | WAL and snapshots |
+| `--snapshot-every` | 10000 | entries between snapshots |
+| `--tick`, `--election-ticks` | 100ms, 10 | election timeout is 1 to 2 s |
+| `--shutdown-timeout` | 5s | on SIGTERM a leader hands off leadership, then stops |
+| `--ready-max-lag` | 1000 | committed entries that may wait to be applied while `/readyz` says ready |
+| `--allow-crash` | false | enable `POST /admin/crash` (fault tests only) |
+
+### Client API (JSON over HTTP)
+
+| Request | Answer |
+|---|---|
+| `PUT /kv/{key}` `{"value":"v"}` | 200 `{"key","value"}` |
+| `GET /kv/{key}` | 200 `{"key","value"}`, 404 if missing. Linearizable (raft ReadIndex). |
+| `POST /kv/{key}/cas` `{"old","new"}` | 200 `{"ok":true,"value"}` or 409 `{"ok":false,"value":current}`. A missing key compares as `""`. |
+| `GET /status` | `{"id","leader","term","commit","applied","members":[{"id","peer_url"}]}` |
+| `POST /members/add` `{"id":N,"peer_url":"..."}` | adds a voter |
+| `POST /members/remove` `{"id":N}` | removes a member |
+| `POST /leader/transfer` `{"to":N}` | returns when N leads |
+| `GET /healthz` | 200 while the process runs |
+| `GET /readyz` | 200 when the node knows a leader and its applied index is at most `--ready-max-lag` behind its commit index |
+| `GET /metrics` | Prometheus |
+
+Followers forward, they do not redirect. A request can go to any node. On a
+follower, raft forwards the proposal or the read-index request to the
+leader, and the follower answers when it has applied the result. So a
+Kubernetes Service can spread clients over all pods.
+
+Errors: 503 with `"applied":false` means that the write did not happen
+(raft dropped it). 504 means a timeout, and the outcome is unknown (the write
+may still commit). 400 is a bad request.
+
+Metrics: `keel_kv_leader_changes_total`, `keel_kv_is_leader`, `keel_kv_term`,
+`keel_kv_commit_index`, `keel_kv_applied_index`,
+`keel_kv_proposal_duration_seconds` (histogram),
+`keel_kv_http_requests_total{route,code}`,
+`keel_kv_http_request_duration_seconds{route}` (histogram),
+`keel_kv_snapshots_total`, and Go and process metrics.
+
+### Fault injection
+
+These routes are on the client port and have no authentication. They are
+for tests.
+
+- `POST /admin/partition {"drop_peers":[2,3]}` makes the node drop all raft
+  traffic to and from those peers (both directions, at this node).
+  `POST /admin/heal` clears it. To isolate node 1 from nodes 2 and 3, call
+  partition on node 1 only. The e2e test uses this because kindnet (the
+  default CNI of kind) does not enforce NetworkPolicy.
+- `POST /admin/crash` exits the process at once. It exists only with
+  `--allow-crash`.
+
+## keel-operator
+
+```yaml
+apiVersion: keel.tonywonguf.dev/v1alpha1
+kind: KVCluster
+metadata:
+  name: kv
+spec:
+  replicas: 3          # odd, 3 to 7
+  image: keel-kv:dev
+  storage:
+    size: 1Gi
+```
+
+For a KVCluster `kv` the operator creates:
+
+- a StatefulSet `kv` (pods `kv-0`, `kv-1`, ...; pod `kv-<i>` is raft member
+  `<i+1>`). The keel-kv image is distroless, so an init container copies a
+  static busybox shell (`--tools-image`, default `busybox:1.37-musl`) that
+  runs the start script.
+- a headless Service `kv-peer` (raft traffic, stable pod DNS names) and a
+  client Service `kv`.
+- a PodDisruptionBudget with `minAvailable` = quorum.
+
+The reconcile loop takes at most one disruptive step per pass, and only when
+every member is ready, follows the current leader and is caught up:
+
+- Scale up: add the next member to raft, then raise the StatefulSet
+  replicas. The new pod starts with `--join`.
+- Scale down: move leadership off the highest member if it leads, remove it
+  from raft, then lower replicas. The PVC of a removed member is deleted.
+- Rolling upgrade (any change of the pod template, for example the image):
+  the StatefulSet uses `OnDelete`. The operator deletes outdated followers
+  one at a time, waits until each is back and caught up, then transfers
+  leadership to an updated follower and restarts the old leader last.
+- With no quorum the operator does nothing and reports `Degraded`.
+
+Status: `replicas`, `readyReplicas`, `leader`, `term`, `members`, `phase`
+(Creating, Running, Scaling, Upgrading, Degraded) and the conditions
+`Available` and `Progressing`.
+
+Operator flags: `--max-applied-lag` (default 10 entries, how far a member may
+be behind the leader commit index and still count as caught up),
+`--requeue-busy`, `--requeue-steady`, `--tools-image`, `--kv-extra-args`
+(extra flags for every keel-kv process), `--leader-elect`.
+
+Operator metrics: `keel_operator_reconcile_total`,
+`keel_operator_reconcile_errors_total`, `keel_operator_actions_total{action}`,
+`keel_kvcluster_members`, `keel_kvcluster_ready_members`,
+`keel_kvcluster_leader_id`, `keel_kvcluster_quorum`.
+
+Install: `kubectl apply -k config/default` (CRD, RBAC, Deployment in
+`keel-system`). Images: `Dockerfile` (keel-kv) and `Dockerfile.operator`.
+
+## Deployment with Terraform and monitoring
+
+[deploy/terraform](deploy/terraform) creates a kind cluster, installs
+kube-prometheus-stack with Helm, loads the keel images, installs the
+operator, a ServiceMonitor for the operator and a PodMonitor for every
+keel-kv pod ([config/monitoring](config/monitoring)), the Grafana dashboard
+[deploy/grafana/keel.json](deploy/grafana/keel.json), and a sample
+KVCluster.
+
+```sh
+test/e2e/build.sh <kind-host>           # static binaries in test/e2e/.stage
+cd deploy/terraform
+terraform init && terraform apply
+terraform destroy
+```
+
+The kind cluster is a `terraform_data` resource that runs the kind CLI, not
+the `tehcyx/kind` provider. The kind CLI is the tool that the e2e test
+already uses with rootless podman. The provider embeds its own copy of the
+kind library, which would be a second, untested path. Only the
+`hashicorp/helm` provider is downloaded.
+
+Result on the kind host of the e2e test, 2026-12-10, with the
+`hashicorp/helm` provider 3.x and kube-prometheus-stack 94.7.1. Logs of
+each try are not in the repo; this is the record:
+
+1. `terraform validate` passed.
+2. Apply with the 4-node kind config of the e2e test: `kind create cluster`
+   failed, because the host journal did not show the systemd start line of
+   the control-plane node. Fix: the node containers now use the k8s-file
+   log driver ([test/e2e/kind-containers.conf](test/e2e/kind-containers.conf)).
+3. Apply with 4 nodes again: complete, but the Prometheus config reloader
+   failed with "couldn't initialize inotify: too many open files". All
+   rootless kind nodes share the inotify limit of one host user. Then
+   `terraform destroy`: 6 resources destroyed.
+4. The module now uses a 1-node cluster
+   ([deploy/terraform/kind.yaml](deploy/terraform/kind.yaml)). Apply:
+   complete, all targets of the PodMonitor and the ServiceMonitor up.
+   During this try, `test/e2e/build.sh` deleted the Terraform state on the
+   host (fixed: it no longer removes `deploy/`), so this cluster was
+   deleted with `kind delete cluster`, not with `terraform destroy`.
+5. Clean cycle: `terraform init`, `terraform validate`, `terraform apply`
+   created 6 resources (kind cluster 41 s, images 33 s, Helm release
+   111 s). The e2e driver ran 20 leader kills and 20 leader crashes against
+   this cluster with no failures (results:
+   [bench/results/tf-kind-2026-12-10](bench/results/tf-kind-2026-12-10)).
+   The screenshot in [Monitoring](#monitoring) is from this run. Then
+   `terraform destroy`:
+   6 resources destroyed, no kind cluster left.
+
+The dashboard shows leader changes, the leader of each pod, the commit index,
+the apply lag (commit minus applied), the request rate by route and code,
+the server-side request latency (p50 and p99), the write latency from
+proposal to apply, the raft term, and the operator member and action
+metrics.
+
+## Tests
+
+```sh
+make envtest                       # kube-apiserver and etcd for envtest, into ./bin
+KUBEBUILDER_ASSETS=$PWD/bin/k8s/1.37.0-linux-amd64 go test -race -count=1 ./...
+```
+
+- keel-kv component tests: WAL (write, reopen, overwrite, torn tail at every
+  byte offset, CRC mismatch, gaps), snapshot files (keep 2, fall back on
+  damage), the state machine, every HTTP handler with a fake backend,
+  readiness, the crash route, request metrics.
+- keel-kv cluster tests (3 and 5 nodes in one process on loopback): put and
+  get through every node, leader kill with no lost acknowledged writes,
+  restart and catch-up (also by snapshot transfer after compaction),
+  full-cluster restart, leader partition and heal, add and remove a member,
+  leader transfer.
+- Linearizability in one process: 6 clients do put, get and cas on 3 keys
+  while the leader is killed and restarted 4 times; porcupine checks the
+  history.
+- Operator: reconcile tests with a fake client and a fake keel-kv API
+  (scale up and down, repair of a missing member, leader-aware upgrade,
+  no action without quorum, status), the start script with a stub keel-kv,
+  and an envtest suite against a real kube-apiserver.
+- End-to-end on kind: see [docs/e2e.md](docs/e2e.md).
+- Mutation testing: see [docs/mutation.md](docs/mutation.md).
+
+## Known limits
+
+- **One machine.** The kind cluster runs all nodes as containers on one
+  host. The network between pods is a bridge on that host, with no real
+  latency, loss or bandwidth limit. Real clusters on several machines will
+  have higher and more variable numbers.
+- **Loopback numbers are not pod numbers.** The loopback benchmark runs all
+  nodes in one process.
+- **Crash model.** The crash test exits the process (`os.Exit`). The kernel
+  keeps the page cache, so data that keel-kv wrote but the disk did not
+  store yet survives. A power loss is not tested. The fsync calls are in the
+  code, but no test cuts power.
+- **No TLS and no authentication.** Client, peer and admin traffic is plain
+  HTTP. The fault-injection routes are open to anyone who can reach the
+  client port. Do not expose keel-kv outside a trusted network.
+- **Partitions are simulated in keel-kv.** The fault injector drops raft
+  messages inside the process. It does not drop client traffic or DNS, and
+  it is not a network partition at the packet level.
+- **Not tested:** clusters of 7 members, disk-full and slow-disk faults,
+  clock jumps, the loss of a PVC (a member that restarts with an empty data
+  directory), concurrent scale and upgrade, an operator restart in the middle
+  of a step in Kubernetes (a reconcile test resumes interrupted scale steps
+  with a fake client, `TestResumesInterruptedScaleSteps`, but no e2e test
+  kills the operator), and load above the small rate of the e2e test
+  (about 104 writes per second).
+- **Terraform on one host only.** The module was applied on one machine
+  with rootless podman and a 1-node kind cluster. A 4-node cluster with
+  kube-prometheus-stack does not fit in the default inotify limit of one
+  host user (128 instances). The module was not tested with docker or on
+  a cloud cluster.
+- **One flaky test.** `TestRunFewKills` in `cmd/failover-bench` uses
+  10 ms ticks. It failed once ("no successful write within 30s") in a full
+  `go test -race ./...` run on a loaded desktop, and passed in the next 6 runs,
+  also under parallel load. The cause is not known.
+- **Small values.** All tests use short keys and values. Large values and
+  large snapshots are not measured.

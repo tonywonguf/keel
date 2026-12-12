@@ -1,0 +1,14 @@
+# kind cluster for the Terraform module: one node that is the control plane
+# and also runs the workloads.
+#
+# Why one node and not the 1 + 3 nodes of test/e2e/kind.yaml: on rootless
+# podman, the processes of all kind nodes run as one host user and share the
+# inotify instance limit of that user (fs.inotify.max_user_instances, 128 on
+# the test host). Each node uses about 15 instances (systemd, kubelet,
+# containerd). With 4 nodes, the Prometheus config reloader failed with
+# "couldn't initialize inotify: too many open files". The operator does not
+# need several nodes: it sets no pod anti-affinity.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane

@@ -1,0 +1,17 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: keel-operator
+  namespace: keel-system
+  labels:
+    app.kubernetes.io/name: keel-operator
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keel-operator
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 5s
+      # The operator metrics carry the namespace of the KVCluster; keep it.
+      honorLabels: true

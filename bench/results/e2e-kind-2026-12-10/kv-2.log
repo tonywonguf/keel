@@ -1,0 +1,10 @@
+keel-kv 2026/12/10 17:09:15.959031 INFO: 3 switched to configuration voters=(1 2 3)
+keel-kv 2026/12/10 17:09:15.959192 INFO: 3 became follower at term 224
+keel-kv 2026/12/10 17:09:15.959202 INFO: newRaft 3 [peers: [1,2,3], term: 224, commit: 108674, applied: 100006, lastindex: 108676, lastterm: 224]
+keel-kv 2026/12/10 17:09:15.959551 node 3: client http://[::]:8080, peer http://[::]:2380, data /data
+keel-kv 2026/12/10 17:09:15.984420 INFO: raft.node: 3 elected leader 1 at term 224
+keel-kv 2026/12/10 17:09:19.763267 INFO: 3 [term: 224] received a MsgVote message with higher term from 2 [term: 225]
+keel-kv 2026/12/10 17:09:19.763303 INFO: 3 became follower at term 225
+keel-kv 2026/12/10 17:09:19.763318 INFO: 3 [logterm: 224, index: 109156, vote: 0] cast MsgVote for 2 [logterm: 224, index: 109156] at term 225
+keel-kv 2026/12/10 17:09:19.763331 INFO: raft.node: 3 lost leader 1 at term 225
+keel-kv 2026/12/10 17:09:19.780077 INFO: raft.node: 3 elected leader 2 at term 225

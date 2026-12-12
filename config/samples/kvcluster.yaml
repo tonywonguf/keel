@@ -1,0 +1,16 @@
+apiVersion: keel.tonywonguf.dev/v1alpha1
+kind: KVCluster
+metadata:
+  name: kv
+  namespace: default
+spec:
+  replicas: 3
+  image: keel-kv:dev
+  storage:
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi

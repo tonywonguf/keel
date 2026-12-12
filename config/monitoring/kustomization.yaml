@@ -1,0 +1,5 @@
+# Prometheus Operator objects for keel. They need the monitoring.coreos.com
+# CRDs (for example from kube-prometheus-stack).
+resources:
+  - servicemonitor-operator.yaml
+  - podmonitor-kv.yaml

@@ -1,0 +1,5 @@
+# keel-e2e driver. busybox gives the pod a shell and tar, so that
+# "kubectl cp" can fetch the results.
+FROM docker.io/library/busybox:1.37
+COPY keel-e2e /usr/local/bin/keel-e2e
+ENTRYPOINT ["/usr/local/bin/keel-e2e"]

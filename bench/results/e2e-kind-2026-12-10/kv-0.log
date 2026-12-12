@@ -1,0 +1,5 @@
+keel-kv 2026/12/10 17:09:21.743908 INFO: 1 switched to configuration voters=(1 2 3)
+keel-kv 2026/12/10 17:09:21.744027 INFO: 1 became follower at term 225
+keel-kv 2026/12/10 17:09:21.744037 INFO: newRaft 1 [peers: [1,2,3], term: 225, commit: 109161, applied: 100006, lastindex: 109162, lastterm: 225]
+keel-kv 2026/12/10 17:09:21.744351 node 1: client http://[::]:8080, peer http://[::]:2380, data /data
+keel-kv 2026/12/10 17:09:22.052561 INFO: raft.node: 1 elected leader 2 at term 225

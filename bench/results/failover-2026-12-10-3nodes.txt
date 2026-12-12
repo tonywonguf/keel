@@ -1,0 +1,71 @@
+date: 2026-12-10T10:49:44-05:00
+uname: Linux 7.3.5-arch1-1 #1 SMP PREEMPT_DYNAMIC Tue, 17 Nov 2026 22:28:33 +0000 x86_64 GNU/Linux
+nproc: 12
+cpu: AMD Ryzen 5 3600 6-Core Processor
+go: go version go1.27.4-X:nodwarf5 linux/amd64
+commit base: 06a379a
+command: failover-bench -nodes 3 -kills 60
+
+failover-bench: nodes=3 kills=60 tick=100ms election-ticks=10 (election timeout 1s..2s) attempt-every=5ms
+kill   1: failover  1.1911s  election  1.1911s
+kill   2: failover  997.7ms  election  997.1ms
+kill   3: failover  1.3115s  election  1.3079s
+kill   4: failover  1.3117s  election  1.3083s
+kill   5: failover  1.4124s  election  1.4086s
+kill   6: failover  1.2164s  election  1.2158s
+kill   7: failover  956.9ms  election  955.8ms
+kill   8: failover  1.2067s  election   1.205s
+kill   9: failover  1.3414s  election  1.3377s
+kill  10: failover  1.6632s  election  1.6612s
+kill  11: failover  943.9ms  election  942.6ms
+kill  12: failover  1.7074s  election  1.7066s
+kill  13: failover  1.4728s  election  1.4725s
+kill  14: failover  1.3107s  election  1.3068s
+kill  15: failover  1.3259s  election    1.32s
+kill  16: failover  1.1241s  election  1.1172s
+kill  17: failover  1.4736s  election  1.4676s
+kill  18: failover  1.1517s  election  1.1508s
+kill  19: failover  1.7769s  election  1.7679s
+kill  20: failover  1.4162s  election  1.4112s
+kill  21: failover  1.2119s  election  1.2081s
+kill  22: failover  1.3074s  election  1.3072s
+kill  23: failover  1.1061s  election  1.1057s
+kill  24: failover  1.1058s  election  1.1039s
+kill  25: failover  1.0975s  election  1.0975s
+kill  26: failover  1.2107s  election  1.2072s
+kill  27: failover    912ms  election  909.6ms
+kill  28: failover  1.0963s  election  1.0957s
+kill  29: failover  1.5117s  election  1.5115s
+kill  30: failover   1.607s  election  1.6031s
+kill  31: failover  998.4ms  election  997.5ms
+kill  32: failover  1.6123s  election   1.606s
+kill  33: failover  1.3049s  election     1.3s
+kill  34: failover  1.0117s  election  1.0094s
+kill  35: failover  1.1012s  election  1.1006s
+kill  36: failover  1.1118s  election  1.1112s
+kill  37: failover  1.1005s  election  1.0976s
+kill  38: failover  1.4182s  election  1.4124s
+kill  39: failover  1.0167s  election  1.0128s
+kill  40: failover  1.0056s  election  1.0042s
+kill  41: failover  1.3062s  election  1.3057s
+kill  42: failover  1.2615s  election  1.2595s
+kill  43: failover  1.2116s  election  1.2089s
+kill  44: failover  1.0113s  election  1.0062s
+kill  45: failover  1.4424s  election  1.4261s
+kill  46: failover   1.277s  election  1.2765s
+kill  47: failover  1.6064s  election  1.6033s
+kill  48: failover  1.2419s  election  1.2336s
+kill  49: failover  1.0263s  election  1.0254s
+kill  50: failover  1.1107s  election  1.1099s
+kill  51: failover  1.0324s  election  1.0313s
+kill  52: failover  1.2872s  election  1.2872s
+kill  53: failover  1.1556s  election  1.1297s
+kill  54: failover  1.1778s  election  1.1776s
+kill  55: failover  977.8ms  election  977.3ms
+kill  56: failover  1.8429s  election  1.8263s
+kill  57: failover  1.0806s  election  1.0788s
+kill  58: failover  1.1686s  election  1.1682s
+kill  59: failover   1.437s  election  1.4313s
+kill  60: failover  1.0762s  election  1.0761s
+failover (kill -> first acknowledged write): n=60 min=912ms p50=1.2107s p90=1.6064s p99=1.8429s max=1.8429s mean=1.2482s
+election (kill -> survivor sees new leader): n=60 min=909.6ms p50=1.2072s p90=1.6031s p99=1.8263s max=1.8263s mean=1.2449s

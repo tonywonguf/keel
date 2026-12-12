@@ -1,0 +1,16 @@
+apiVersion: keel.tonywonguf.dev/v1alpha1
+kind: KVCluster
+metadata:
+  name: kv
+  namespace: keel-e2e
+spec:
+  replicas: 3
+  image: localhost/keel-kv:e2e
+  storage:
+    size: 256Mi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 64Mi
+    limits:
+      memory: 512Mi

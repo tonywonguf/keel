@@ -1,0 +1,111 @@
+// Command keel-kv runs one node of the keel replicated key-value store.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/tonywonguf/keel/internal/kv"
+)
+
+// parsePeers parses "1=http://a:2380,2=http://b:2380".
+func parsePeers(s string) (map[uint64]string, error) {
+	out := map[uint64]string{}
+	for part := range strings.SplitSeq(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		if !ok || v == "" {
+			return nil, fmt.Errorf("bad peer %q: want id=url", part)
+		}
+		id, err := strconv.ParseUint(strings.TrimSpace(k), 10, 64)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("bad peer id %q", k)
+		}
+		if _, dup := out[id]; dup {
+			return nil, fmt.Errorf("duplicate peer id %d", id)
+		}
+		out[id] = strings.TrimSpace(v)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("--peers is empty")
+	}
+	return out, nil
+}
+
+func main() {
+	var (
+		id            = flag.Uint64("id", 0, "node ID (> 0)")
+		clientAddr    = flag.String("client-addr", ":8080", "client API listen address")
+		peerAddr      = flag.String("peer-addr", ":2380", "raft peer listen address")
+		peers         = flag.String("peers", "", "all members: 1=http://host1:2380,2=http://host2:2380 (this node too)")
+		join          = flag.Bool("join", false, "start as a new member of a running cluster (add it with /members/add first)")
+		dataDir       = flag.String("data-dir", "data", "directory for the WAL and snapshots")
+		snapshotEvery = flag.Uint64("snapshot-every", 10000, "take a snapshot and compact the log every N applied entries")
+		tick          = flag.Duration("tick", 100*time.Millisecond, "raft tick interval")
+		electionTicks = flag.Int("election-ticks", 10, "election timeout in ticks")
+		shutdownWait  = flag.Duration("shutdown-timeout", 5*time.Second, "time to hand off leadership on SIGTERM")
+		readyMaxLag   = flag.Uint64("ready-max-lag", 1000, "committed entries that may wait to be applied while /readyz says ready")
+		allowCrash    = flag.Bool("allow-crash", false, "enable POST /admin/crash, which exits the process at once (fault tests only)")
+	)
+	flag.Parse()
+	logger := log.New(os.Stderr, "keel-kv ", log.LstdFlags|log.Lmicroseconds)
+
+	pm, err := parsePeers(*peers)
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+	var crash func()
+	if *allowCrash {
+		crash = func() {
+			logger.Printf("node %d: /admin/crash: exiting now", *id)
+			os.Exit(3)
+		}
+	}
+	n, err := kv.Start(kv.Config{
+		ID:             *id,
+		ClientAddr:     *clientAddr,
+		PeerAddr:       *peerAddr,
+		Peers:          pm,
+		Join:           *join,
+		DataDir:        *dataDir,
+		SnapshotEvery:  *snapshotEvery,
+		TickInterval:   *tick,
+		ElectionTick:   *electionTicks,
+		Logger:         logger,
+		ProcessMetrics: true,
+		Crash:          crash,
+		ReadyMaxLag:    *readyMaxLag,
+	})
+	if err != nil {
+		logger.Fatalf("start: %v", err)
+	}
+	logger.Printf("node %d: client %s, peer %s, data %s", *id, n.ClientURL(), n.PeerURL(), *dataDir)
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	select {
+	case s := <-sig:
+		logger.Printf("node %d: %v: graceful shutdown", *id, s)
+		ctx, cancel := context.WithTimeout(context.Background(), *shutdownWait)
+		err := n.Shutdown(ctx)
+		cancel()
+		if err != nil {
+			logger.Fatalf("shutdown: %v", err)
+		}
+	case <-n.Done():
+		_ = n.Stop()
+		logger.Fatalf("node %d stopped: %v", *id, n.Err())
+	}
+}

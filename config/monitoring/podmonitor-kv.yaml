@@ -1,0 +1,21 @@
+# Scrapes every keel-kv pod in every namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: keel-kv
+  namespace: keel-system
+  labels:
+    app.kubernetes.io/name: keel-kv
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keel-kv
+  podMetricsEndpoints:
+    - port: client
+      path: /metrics
+      interval: 5s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance]
+          targetLabel: cluster
