@@ -115,3 +115,32 @@ At the end of each phase:
 
 Percentiles use the nearest rank. With 100 samples, p99 is the second
 largest value.
+
+## Slow rounds in the 2026-12-10 runs
+
+`crashes.csv` has the term of the old leader for each round. Nothing else
+starts an election between two crash rounds, so the difference to the next
+round's `old_term` is the number of terms that one failover used.
+
+**Failover above 2 s.** In the 100-round run, 97 failovers used one term and
+2 used two (rounds 44 and 53; round 100 has no next round). Those two are the
+only rounds above 2 s (2.95 s and 3.11 s). So each needed a second election,
+which adds about one election timeout. The run did not keep the raft logs of
+those terms, so it cannot say why the first election ended without a leader
+(a split vote and delayed vote messages both fit).
+
+The in-process bench (`cmd/failover-bench -raft-log`) keeps those logs. With
+the default 100 ms tick, 1 of 200 kills used two terms and took 2.9 s, the
+other 199 took at most 1.9 s. In that round both followers started an election
+within 4 ms, each voted for itself, and neither got a second vote. With a 10 ms
+tick, every one of the 32 failed terms in 720 kills was a split vote of the same
+kind. So a split vote is the likely cause of the two kind rounds, but their own
+logs are gone.
+
+**The 44.8 s recovery** (round 75) is `kill_to_healthy`, not failover: the
+first write was acknowledged after 1.5 s, and the longest gap between
+acknowledged writes was 1.5 s. The time went into getting the third member
+ready again. The operator logged no action or error in that window. The run
+kept no pod events, kubelet logs or logs of replaced containers, so the data
+does not show the cause. The 20-round Terraform run has one round of the same
+kind (round 7, 54.8 s).

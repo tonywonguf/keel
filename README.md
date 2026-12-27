@@ -39,13 +39,15 @@ hands off leadership on SIGTERM. So the force-delete row measures a graceful
 hand-off. The crash row is the real failure case: the followers wait for the
 election timeout (1 to 2 s with the default 100 ms tick).
 
-The crash tail is above 2 s. In the 2 slowest rounds, the election itself
-took 2.90 s and 3.06 s (`kill_to_leader_ms` in `summary.json`). A split vote
-(a first election with no winner, then a second election timeout) can cause
-this, but the run did not record the term of the new leader, so the cause is
-not proven. After a crash, the time until all 3 members were healthy again
-was p50 4.0 s and max 44.8 s. The max is one round: the replacement pod took
-that long to come back. The run did not record why.
+The crash tail is above 2 s. In the 2 slowest rounds (2.95 s and 3.11 s), the
+election itself took 2.90 s and 3.06 s, and each of them used two raft terms:
+the first election ended without a leader and a second one followed. The other
+97 rounds with a known term count used one term. The run did not keep the raft
+logs, so it does not show why those first elections failed. After a crash, the
+time until all 3 members were healthy again was p50 4.0 s and max 44.8 s. The
+max is one round in which the failover itself took 1.5 s. The run did not
+record why the third member took that long to be ready. See
+[docs/e2e.md](docs/e2e.md#slow-rounds-in-the-2026-12-10-runs).
 
 Other results of the same run:
 
@@ -297,10 +299,18 @@ metrics.
 
 ## Tests
 
+From a new clone:
+
 ```sh
-make envtest                       # kube-apiserver and etcd for envtest, into ./bin
-KUBEBUILDER_ASSETS=$PWD/bin/k8s/1.37.0-linux-amd64 go test -race -count=1 ./...
+make test
 ```
+
+`make test` downloads kube-apiserver and etcd 1.37.0 into `./bin/k8s` if they
+are not there, then runs all Go tests with the race detector. It needs Go
+1.27.4 or later, `make`, `sh` and a C compiler (for the race detector). The
+Makefile pins the versions of `setup-envtest`, `controller-gen` and the
+envtest binaries. `TestEnvtest` starts a real kube-apiserver, which does not
+start on a system with no default network route.
 
 - keel-kv component tests: WAL (write, reopen, overwrite, torn tail at every
   byte offset, CRC mismatch, gaps), snapshot files (keep 2, fall back on
@@ -351,9 +361,5 @@ KUBEBUILDER_ASSETS=$PWD/bin/k8s/1.37.0-linux-amd64 go test -race -count=1 ./...
   kube-prometheus-stack does not fit in the default inotify limit of one
   host user (128 instances). The module was not tested with docker or on
   a cloud cluster.
-- **One flaky test.** `TestRunFewKills` in `cmd/failover-bench` uses
-  10 ms ticks. It failed once ("no successful write within 30s") in a full
-  `go test -race ./...` run on a loaded desktop, and passed in the next 6 runs,
-  also under parallel load. The cause is not known.
 - **Small values.** All tests use short keys and values. Large values and
   large snapshots are not measured.

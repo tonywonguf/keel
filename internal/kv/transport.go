@@ -29,9 +29,13 @@ type stepper interface {
 }
 
 // transport sends raft messages to peers by HTTP POST and receives them on the
-// peer port. Each peer has one sender goroutine and a bounded queue, so a slow
-// or dead peer never blocks the raft loop. It also holds the fault injector:
-// messages to and from dropped peers are discarded on both sides.
+// peer port. Each peer has bounded queues with their own sender goroutines, so
+// a slow or dead peer never blocks the raft loop. It also holds the fault
+// injector: messages to and from dropped peers are discarded on both sides.
+//
+// Forwarded proposals have their own queue. A node without a leader blocks a
+// proposal until the request times out, and election messages must not wait
+// behind it: without them the cluster cannot get a leader.
 type transport struct {
 	self   uint64
 	node   stepper
@@ -46,6 +50,7 @@ type peer struct {
 	id   uint64
 	url  string
 	q    chan *pb.Message
+	prop chan *pb.Message // MsgProp only
 	stop chan struct{}
 	done chan struct{}
 }
@@ -79,7 +84,7 @@ func (t *transport) addPeer(id uint64, url string) {
 		}
 		close(p.stop)
 	}
-	p := &peer{id: id, url: url, q: make(chan *pb.Message, peerQueueSize), stop: make(chan struct{}), done: make(chan struct{})}
+	p := &peer{id: id, url: url, q: make(chan *pb.Message, peerQueueSize), prop: make(chan *pb.Message, peerQueueSize), stop: make(chan struct{}), done: make(chan struct{})}
 	t.peers[id] = p
 	go t.run(p)
 }
@@ -147,8 +152,12 @@ func (t *transport) send(msgs []*pb.Message) {
 			t.fail(m)
 			continue
 		}
+		q := p.q
+		if m.GetType() == pb.MsgProp {
+			q = p.prop
+		}
 		select {
-		case p.q <- m:
+		case q <- m:
 		default:
 			t.fail(m)
 		}
@@ -164,11 +173,19 @@ func (t *transport) fail(m *pb.Message) {
 
 func (t *transport) run(p *peer) {
 	defer close(p.done)
+	var wg sync.WaitGroup
+	wg.Go(func() { t.drain(p, p.prop) })
+	t.drain(p, p.q)
+	wg.Wait()
+}
+
+// drain posts the messages of one queue in order until the peer stops.
+func (t *transport) drain(p *peer, q <-chan *pb.Message) {
 	for {
 		select {
 		case <-p.stop:
 			return
-		case m := <-p.q:
+		case m := <-q:
 			if t.isDropped(p.id) {
 				t.fail(m)
 				continue

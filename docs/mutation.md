@@ -9,7 +9,7 @@ packages `internal/history` and `internal/e2e`.
 Each run used a scratch `HOME`, `GOCACHE`, `GOPATH` and `TMPDIR`,
 `nice -n 19`, 2 workers with 2 CPUs each, and `memcap --mem 4G`. The scratch
 folders were on disk under `~/.cache/keel-mut`, not under `/tmp`: `/tmp` on
-/tmp on the build machine is a small tmpfs with a user quota, and the first try failed
+the build machine has a small tmpfs there with a user quota, and the first try failed
 there with "disk quota exceeded" while it built the Kubernetes packages.
 `GOMODCACHE` pointed to the existing module cache (read only in practice),
 so that the run did not download every module again. The runs used
@@ -103,8 +103,8 @@ Survivors by class: 25 equivalent, 21 tuning value, 1 gap, 2 gap that is not tes
 | `wal.go:217:15` | CONDITIONALS_BOUNDARY | equivalent | first == snapIndex+1 is caught by the case before it. |
 | `wal.go:227:31` | CONDITIONALS_BOUNDARY | equivalent | commit == snapIndex: the assignment writes the same value. |
 | `wal.go:230:29` | CONDITIONALS_BOUNDARY | equivalent | term == snapTerm: the assignment writes the same value. |
-| `wal.go:267:29` | CONDITIONALS_NEGATION | gap, not testable here | the sync flag of Save. Without fsync the data is still in the page cache, so only a power cut shows the difference. Needs a fault-injecting file layer. |
-| `wal.go:317:9` | CONDITIONALS_NEGATION | gap, not testable here | syncDir error path. Needs a fault-injecting file layer. |
+| `wal.go:270:29` | CONDITIONALS_NEGATION | killed 2026-12-13 | the sync flag of Save. Killed by the sync seam tests (syncFile call counts). |
+| `wal.go:320:9` | CONDITIONALS_NEGATION | killed 2026-12-13 | syncDir error path. Killed by the injected dir-sync tests. wal.go rerun: 229 killed, 30 lived (the triaged boundary rows), efficacy 88.42%. |
 | `node.go:300:66` | ARITHMETIC_BASE | tuning value | ReadHeaderTimeout of the peer server. |
 | `node.go:301:92` | ARITHMETIC_BASE | tuning value | ReadHeaderTimeout of the client server. |
 | `node.go:387:49` | CONDITIONALS_NEGATION | gap | an early return after a successful snapshot restore would skip the rest of that Ready (messages, read states). Raft resends lost messages, so the cluster tests still pass. No test checks the messages of that one Ready. |
