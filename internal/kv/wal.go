@@ -40,6 +40,9 @@ var (
 	ErrCorrupt = errors.New("kv: corrupt wal")
 
 	crcTable = crc32.MakeTable(crc32.Castagnoli)
+
+	syncFile  = func(f *os.File) error { return f.Sync() }
+	syncDirFn = syncDir
 )
 
 // WAL is the durable raft log of one node.
@@ -47,6 +50,17 @@ type WAL struct {
 	dir string
 	f   *os.File
 	w   *bufio.Writer
+	// failed is set when Rewrite renamed the new file into place but could not
+	// sync the directory. It is then unknown which file a crash would keep, so
+	// no later write may report success. Reopen the WAL to continue.
+	failed error
+}
+
+func (w *WAL) usable() error {
+	if w.failed != nil {
+		return fmt.Errorf("kv: wal unusable after failed rewrite: %w", w.failed)
+	}
+	return nil
 }
 
 // WALState is what OpenWAL recovers from disk.
@@ -246,6 +260,9 @@ func replay(recs []walRecord, snap *pb.Snapshot) (*WALState, error) {
 // Save appends a HardState (if not nil or empty) and entries. If sync is true,
 // it calls fsync before it returns.
 func (w *WAL) Save(hs *pb.HardState, ents []*pb.Entry, sync bool) error {
+	if err := w.usable(); err != nil {
+		return err
+	}
 	var buf []byte
 	var err error
 	if hs != nil && (hs.Term != nil || hs.Vote != nil || hs.Commit != nil) {
@@ -268,7 +285,7 @@ func (w *WAL) Save(hs *pb.HardState, ents []*pb.Entry, sync bool) error {
 		return err
 	}
 	if sync {
-		return w.f.Sync()
+		return syncFile(w.f)
 	}
 	return nil
 }
@@ -277,6 +294,9 @@ func (w *WAL) Save(hs *pb.HardState, ents []*pb.Entry, sync bool) error {
 // used after a snapshot to drop the compacted prefix. The new file is written
 // and synced under a temporary name and then renamed over the old one.
 func (w *WAL) Rewrite(hs *pb.HardState, ents []*pb.Entry) error {
+	if err := w.usable(); err != nil {
+		return err
+	}
 	tmp := filepath.Join(w.dir, walFileName+".tmp")
 	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o640)
 	if err != nil {
@@ -291,8 +311,9 @@ func (w *WAL) Rewrite(hs *pb.HardState, ents []*pb.Entry) error {
 		_ = f.Close()
 		return err
 	}
-	if err := syncDir(w.dir); err != nil {
+	if err := syncDirFn(w.dir); err != nil {
 		_ = f.Close()
+		w.failed = err
 		return err
 	}
 	_ = w.f.Close()
@@ -306,7 +327,7 @@ func (w *WAL) Close() error {
 		return nil
 	}
 	ferr := w.w.Flush()
-	serr := w.f.Sync()
+	serr := syncFile(w.f)
 	cerr := w.f.Close()
 	w.f = nil
 	return errors.Join(ferr, serr, cerr)
@@ -318,5 +339,5 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return syncFile(d)
 }

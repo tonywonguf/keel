@@ -229,4 +229,96 @@ func TestTransportServeHTTP(t *testing.T) {
 	}
 }
 
+// stuckProposals is a node without a leader: raft blocks a proposal there
+// until the request ends. Other messages go through.
+type stuckProposals struct{ fakeStepper }
+
+func (s *stuckProposals) Step(ctx context.Context, m *pb.Message) error {
+	if m.GetType() == pb.MsgProp {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return s.fakeStepper.Step(ctx, m)
+}
+
+// A forwarded proposal must not hold back election messages on the same link.
+// If it does, a candidate does not get its votes until the queued proposals
+// time out one by one.
+func TestTransportProposalDoesNotBlockVotes(t *testing.T) {
+	node := &stuckProposals{}
+	srv := httptest.NewServer(newTransport(2, node))
+	t.Cleanup(srv.Close)
+	tr := newTransport(1, &fakeStepper{})
+	t.Cleanup(tr.stop)
+	tr.addPeer(2, srv.URL)
+
+	tr.send([]*pb.Message{
+		msg(pb.MsgProp, 1, 2),
+		msg(pb.MsgProp, 1, 2),
+		msg(pb.MsgPreVoteResp, 1, 2),
+	})
+	deadline := time.Now().Add(time.Second)
+	for {
+		node.mu.Lock()
+		n := len(node.stepped)
+		node.mu.Unlock()
+		if n == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("vote did not arrive: it waits behind the proposals")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestTransportDeliversProposals(t *testing.T) {
+	node := &fakeStepper{}
+	srv := httptest.NewServer(newTransport(2, node))
+	t.Cleanup(srv.Close)
+	tr := newTransport(1, &fakeStepper{})
+	t.Cleanup(tr.stop)
+	tr.addPeer(2, srv.URL)
+
+	tr.send([]*pb.Message{msg(pb.MsgProp, 1, 2)})
+	waitFor(t, "the proposal", func() bool {
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		return len(node.stepped) == 1
+	})
+}
+
+// stop must not return while a proposal is still on its way.
+func TestTransportStopWaitsForProposalSender(t *testing.T) {
+	arrived, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(arrived)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	tr := newTransport(1, &fakeStepper{})
+	tr.addPeer(2, srv.URL)
+	tr.send([]*pb.Message{msg(pb.MsgProp, 1, 2)})
+	select {
+	case <-arrived:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("the proposal was not sent")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		tr.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Error("stop returned while a proposal was in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	<-stopped
+}
+
 func bytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }

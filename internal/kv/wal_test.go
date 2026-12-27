@@ -425,6 +425,145 @@ func TestWALCloseStopsWrites(t *testing.T) {
 	}
 }
 
+func TestWALSaveSync(t *testing.T) {
+	w, _ := mustOpen(t, t.TempDir())
+	t.Cleanup(func() { _ = w.Close() })
+	original := syncFile
+	t.Cleanup(func() { syncFile = original })
+	calls := 0
+	syncFile = func(f *os.File) error {
+		if f != w.f {
+			t.Error("Save synced the wrong file")
+		}
+		calls++
+		return nil
+	}
+
+	if err := w.Save(hs(1, 1, 0), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Errorf("Save with sync=false made %d sync calls, want 0", calls)
+	}
+	calls = 0
+	if err := w.Save(hs(1, 1, 0), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("Save with sync=true made %d sync calls, want 1", calls)
+	}
+}
+
+func TestWALFileSyncError(t *testing.T) {
+	w, _ := mustOpen(t, t.TempDir())
+	t.Cleanup(func() { _ = w.Close() })
+	want := errors.New("file sync failed")
+	original := syncFile
+	t.Cleanup(func() { syncFile = original })
+	syncFile = func(*os.File) error { return want }
+
+	if err := w.Save(hs(1, 1, 0), nil, true); !errors.Is(err, want) {
+		t.Errorf("Save error = %v, want %v", err, want)
+	}
+	if err := w.Close(); !errors.Is(err, want) {
+		t.Errorf("Close error = %v, want %v", err, want)
+	}
+}
+
+func TestWALRewriteDirSync(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := mustOpen(t, dir)
+	t.Cleanup(func() { _ = w.Close() })
+	before, err := w.f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := errors.New("directory sync failed")
+	original := syncDirFn
+	t.Cleanup(func() { syncDirFn = original })
+	calls := 0
+	syncDirFn = func(path string) error {
+		calls++
+		if path != dir {
+			t.Errorf("sync directory = %q, want %q", path, dir)
+		}
+		after, err := os.Stat(filepath.Join(dir, walFileName))
+		if err != nil {
+			t.Errorf("stat renamed WAL: %v", err)
+		} else if os.SameFile(before, after) {
+			t.Error("directory sync ran before the WAL was replaced")
+		}
+		return want
+	}
+
+	if err := w.Rewrite(hs(1, 1, 0), nil); !errors.Is(err, want) {
+		t.Errorf("Rewrite error = %v, want %v", err, want)
+	}
+	if calls != 1 {
+		t.Errorf("Rewrite made %d directory sync calls, want 1", calls)
+	}
+}
+
+// After the rename the old file has no name. A record written to it is gone
+// after a restart, so no later write may report success unless it is on disk.
+func TestWALSaveAfterRewriteDirSyncFails(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := mustOpen(t, dir)
+	t.Cleanup(func() { _ = w.Close() })
+	first := []*pb.Entry{ent(1, 1, "a")}
+	if err := w.Save(hs(1, 1, 0), first, true); err != nil {
+		t.Fatal(err)
+	}
+	want := errors.New("directory sync failed")
+	original := syncDirFn
+	t.Cleanup(func() { syncDirFn = original })
+	syncDirFn = func(string) error { return want }
+	if err := w.Rewrite(hs(1, 1, 1), first); !errors.Is(err, want) {
+		t.Fatalf("Rewrite error = %v, want %v", err, want)
+	}
+	syncDirFn = original
+
+	saveErr := w.Save(hs(1, 1, 1), []*pb.Entry{ent(2, 1, "b")}, true)
+	rewriteErr := w.Rewrite(hs(1, 1, 1), first)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w2, st := mustOpen(t, dir)
+	t.Cleanup(func() { _ = w2.Close() })
+	if saveErr == nil && len(st.Entries) != 2 {
+		t.Errorf("Save reported success, but reopen found %d entries, want 2", len(st.Entries))
+	}
+	// The WAL cannot know which file a crash would keep, so it stays failed.
+	if !errors.Is(saveErr, want) {
+		t.Errorf("later Save error = %v, want %v", saveErr, want)
+	}
+	if !errors.Is(rewriteErr, want) {
+		t.Errorf("later Rewrite error = %v, want %v", rewriteErr, want)
+	}
+	if len(st.Entries) != 1 {
+		t.Errorf("reopen found %d entries, want the 1 that was rewritten", len(st.Entries))
+	}
+}
+
+func TestWALSyncDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Run("missing directory", func(t *testing.T) {
+		if err := syncDir(filepath.Join(dir, "missing")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("syncDir error = %v, want %v", err, os.ErrNotExist)
+		}
+	})
+	t.Run("sync error", func(t *testing.T) {
+		want := errors.New("directory sync failed")
+		original := syncFile
+		t.Cleanup(func() { syncFile = original })
+		syncFile = func(*os.File) error { return want }
+
+		if err := syncDir(dir); !errors.Is(err, want) {
+			t.Errorf("syncDir error = %v, want %v", err, want)
+		}
+	})
+}
+
 func TestWALStateEmpty(t *testing.T) {
 	tests := []struct {
 		name string

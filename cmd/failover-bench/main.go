@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -29,12 +30,24 @@ type options struct {
 	electionTicks int
 	attemptEvery  time.Duration
 	dataDir       string
+	raftLog       *log.Logger // raft messages of all nodes; nil discards them
+
+	// afterWarmUp runs between the warm-up write and the leader check, so
+	// that a test can move the leadership there.
+	afterWarmUp func(c *cluster, lead uint64)
 }
 
 type sample struct {
 	failover time.Duration // kill -> first successful write
 	election time.Duration // kill -> a survivor reports a new leader
+
+	oldLeader, newLeader uint64
+	oldTerm, newTerm     uint64
 }
+
+// terms is how many raft terms the failover used. One means that the first
+// election won. More means that an earlier term ended without a leader.
+func (s sample) terms() uint64 { return s.newTerm - s.oldTerm }
 
 type cluster struct {
 	opts       options
@@ -52,6 +65,7 @@ func (c *cluster) start(id uint64, pl, cl net.Listener) error {
 		ClientListener: cl, PeerListener: pl,
 		TickInterval: c.opts.tick, ElectionTick: c.opts.electionTicks,
 		RequestTimeout: 3 * time.Second,
+		Logger:         c.opts.raftLog,
 	}
 	var err error
 	for range 100 {
@@ -120,15 +134,32 @@ func (c *cluster) stableLeader(timeout time.Duration) (uint64, error) {
 	return 0, errors.New("no stable leader")
 }
 
+// leaderToKill returns the leader and its term, after the cluster took a write.
+// Leadership can move on its own while the write runs, and killing a follower
+// is not a failover, so it looks again until the leader still leads.
+func (c *cluster) leaderToKill(round int) (lead, term uint64, err error) {
+	for range 5 {
+		if lead, err = c.stableLeader(30 * time.Second); err != nil {
+			return 0, 0, err
+		}
+		if err := c.client(lead).Put(context.Background(), "warm", fmt.Sprint(round)); err != nil {
+			return 0, 0, fmt.Errorf("warm-up write: %w", err)
+		}
+		if c.opts.afterWarmUp != nil {
+			c.opts.afterWarmUp(c, lead)
+		}
+		if st := c.nodes[lead].Status(); st.Leader == lead {
+			return lead, st.Term, nil
+		}
+	}
+	return 0, 0, errors.New("the leader moved before each of 5 kills")
+}
+
 // killOnce kills the leader and measures the failover.
 func (c *cluster) killOnce(round int) (sample, error) {
-	lead, err := c.stableLeader(30 * time.Second)
+	lead, oldTerm, err := c.leaderToKill(round)
 	if err != nil {
 		return sample{}, err
-	}
-	// Make sure the cluster takes writes before the kill.
-	if err := c.client(lead).Put(context.Background(), "warm", fmt.Sprint(round)); err != nil {
-		return sample{}, fmt.Errorf("warm-up write: %w", err)
 	}
 	var survivors []uint64
 	for id := range c.nodes {
@@ -193,10 +224,14 @@ loop:
 			default:
 				e = d
 			}
+			s := sample{failover: d, election: e, oldLeader: lead, oldTerm: oldTerm}
+			if s.newLeader, s.newTerm, err = c.newLeader(survivors, 30*time.Second); err != nil {
+				return sample{}, err
+			}
 			if err := c.restart(lead); err != nil {
 				return sample{}, err
 			}
-			return sample{failover: d, election: e}, nil
+			return s, nil
 		case <-tick.C:
 		case <-ctx.Done():
 			break loop
@@ -204,6 +239,23 @@ loop:
 	}
 	wg.Wait()
 	return sample{}, errors.New("no successful write within 30s")
+}
+
+// newLeader returns the leader among the survivors and its term. The leader of
+// an acknowledged write can step down right after it, so this waits.
+func (c *cluster) newLeader(survivors []uint64, timeout time.Duration) (id, term uint64, err error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		for _, id := range survivors {
+			if st := c.nodes[id].Status(); st.Leader == id {
+				return id, st.Term, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return 0, 0, errors.New("no leader after an acknowledged write")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func (c *cluster) restart(id uint64) error {
@@ -255,6 +307,25 @@ func (s summary) String() string {
 		s.n, r(s.min), r(s.p50), r(s.p90), r(s.p99), r(s.max), r(s.avg))
 }
 
+// report writes the summary lines. It splits the failover times by the number
+// of terms, because each extra term adds about one election timeout.
+func report(w io.Writer, samples []sample) {
+	var f, e, one, more []time.Duration
+	for _, s := range samples {
+		f = append(f, s.failover)
+		e = append(e, s.election)
+		if s.terms() > 1 {
+			more = append(more, s.failover)
+		} else {
+			one = append(one, s.failover)
+		}
+	}
+	fmt.Fprintf(w, "failover (kill -> first acknowledged write): %s\n", summarize(f))
+	fmt.Fprintf(w, "election (kill -> survivor sees new leader): %s\n", summarize(e))
+	fmt.Fprintf(w, "failover with one term:                      %s\n", summarize(one))
+	fmt.Fprintf(w, "failover with more than one term:            %s\n", summarize(more))
+}
+
 func run(o options, w io.Writer) ([]sample, error) {
 	c, err := newCluster(o)
 	if err != nil {
@@ -268,8 +339,9 @@ func run(o options, w io.Writer) ([]sample, error) {
 			return samples, fmt.Errorf("kill %d: %w", i+1, err)
 		}
 		samples = append(samples, s)
-		fmt.Fprintf(w, "kill %3d: failover %8s  election %8s\n", i+1,
-			s.failover.Round(100*time.Microsecond), s.election.Round(100*time.Microsecond))
+		fmt.Fprintf(w, "kill %3d: failover %8s  election %8s  leader %d->%d  term %d->%d\n", i+1,
+			s.failover.Round(100*time.Microsecond), s.election.Round(100*time.Microsecond),
+			s.oldLeader, s.newLeader, s.oldTerm, s.newTerm)
 	}
 	return samples, nil
 }
@@ -281,7 +353,17 @@ func main() {
 	flag.DurationVar(&o.tick, "tick", 100*time.Millisecond, "raft tick (same default as keel-kv)")
 	flag.IntVar(&o.electionTicks, "election-ticks", 10, "election timeout in ticks (same default as keel-kv)")
 	flag.DurationVar(&o.attemptEvery, "attempt-every", 5*time.Millisecond, "start a new write attempt this often after the kill")
+	raftLog := flag.String("raft-log", "", "write the raft messages of all nodes to this file")
 	flag.Parse()
+	if *raftLog != "" {
+		f, err := os.Create(*raftLog)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer f.Close()
+		o.raftLog = log.New(f, "", log.Lmicroseconds)
+	}
 	dir, err := os.MkdirTemp("", "failover-bench-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -298,11 +380,5 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-	var f, e []time.Duration
-	for _, s := range samples {
-		f = append(f, s.failover)
-		e = append(e, s.election)
-	}
-	fmt.Printf("failover (kill -> first acknowledged write): %s\n", summarize(f))
-	fmt.Printf("election (kill -> survivor sees new leader): %s\n", summarize(e))
+	report(os.Stdout, samples)
 }
