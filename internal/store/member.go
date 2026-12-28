@@ -80,7 +80,8 @@ type member struct {
 	receiving int        // states from the leader that the log saves now
 	noSpace   bool       // the log has no room for its next segment
 	debt      float64    // see lsm.Tree.Debt, at the last tick
-	budget    int        // bytes of entries that are welcome until the next tick
+	debts     map[uint64]told
+	budget    int // bytes of entries that a leader takes until the next tick
 
 	// Requests. All lists are in the order of the time limits.
 	ids     uint64     // last request id
@@ -155,6 +156,12 @@ type request struct {
 	done    func(result)
 }
 
+// told is the debt that another member sent with an answer to a heartbeat.
+type told struct {
+	debt float64
+	at   int // tick
+}
+
 // proposal has writes that another member sent to this leader.
 type proposal struct {
 	*pb.Message
@@ -197,7 +204,7 @@ const (
 // newMember starts a member from what its log has. ids is a random number, so
 // that an answer to an earlier process of this member fits no request.
 func newMember(cfg Config, fs disk.FS, st wal.State, ids uint64) (*member, error) {
-	m := &member{id: cfg.ID, cfg: cfg, ids: ids, hard: st.HardState, term: st.HardState.GetTerm(), byID: map[uint64]*request{}}
+	m := &member{id: cfg.ID, cfg: cfg, ids: ids, hard: st.HardState, term: st.HardState.GetTerm(), byID: map[uint64]*request{}, debts: map[uint64]told{}}
 	m.man = &manifest{Peers: cfg.Peers}
 	if st.Mark.Index > 0 {
 		var err error
@@ -292,7 +299,6 @@ func (m *member) tick() {
 	m.sent = m.expire(m.sent, ErrTimeout)
 	m.others = slices.DeleteFunc(m.others, func(p proposal) bool { return p.expires <= m.now })
 	m.checked = m.expire(m.checked, ErrTimeout)
-	m.release()
 	if m.round != nil && m.now-m.round.since >= roundTicks {
 		m.endRound()
 	}
@@ -333,6 +339,9 @@ func (m *member) step(msg *pb.Message) {
 		m.others = append(m.others, proposal{msg, m.now + m.cfg.requestTicks()})
 		return
 	}
+	if msg.GetType() == pb.MsgHeartbeatResp {
+		m.debts[msg.GetFrom()] = told{float64(msg.GetIndex()) / 1000, m.now}
+	}
 	if msg.GetType() == pb.MsgReadIndex && m.newAlone() {
 		return // the other member asks again
 	}
@@ -340,25 +349,45 @@ func (m *member) step(msg *pb.Message) {
 }
 
 // full is true for a leader that must not take writes now. They wait.
-func (m *member) full() bool { return m.leads && (m.noSpace || m.behind()) }
+func (m *member) full() bool {
+	return m.leads && (m.noSpace || m.tree.Behind() || m.budget <= 0)
+}
 
-// behind is true for a member that has no use for more entries now.
-func (m *member) behind() bool { return m.tree.Behind() || m.budget <= 0 }
-
-// pace sets how many bytes of entries this member wants until the next tick.
-// When its merges are behind, the disk cannot do what the clients want. Then the
-// writes must become slower, and it is better to do this early and in small
-// steps than to stop all of them for a long merge. Each memory table more of
-// debt halves the pace, so it settles where the merges keep up. The leader keeps
-// to its pace with the writes that it takes, and a follower with its acks. So
-// the cluster has the pace of a majority.
+// pace sets how many bytes of entries this member takes as a leader until the
+// next tick. When the merges are behind, the disks cannot do what the clients
+// want. Then the writes must become slower, and it is better to do this early
+// and in small steps than to stop all of them for a long merge. Each memory
+// table more of debt halves the pace, so it settles where the merges keep up.
 func (m *member) pace() {
 	m.debt = m.tree.Debt()
-	if m.debt <= freeDebt {
-		m.budget = math.MaxInt
-		return
+	if m.leads {
+		if debt := max(m.debt, m.othersDebt()); debt > freeDebt {
+			m.budget = min(m.budget, 0) + 1 + int(float64(m.tree.MemtableSize())/fullPace*math.Exp2(freeDebt-debt))
+			return
+		}
 	}
-	m.budget = min(m.budget, 0) + 1 + int(float64(m.tree.MemtableSize())/fullPace*math.Exp2(freeDebt-m.debt))
+	m.budget = math.MaxInt
+}
+
+// othersDebt is a debt that no more than a minority of the voters is above. So
+// one slow member does not make the writes slower. A member that does not answer
+// counts as the slowest one.
+func (m *member) othersDebt() float64 {
+	var debts []float64
+	for _, id := range m.conf.GetVoters() {
+		debt := math.Inf(1)
+		if told := m.debts[id]; id == m.id {
+			debt = m.debt
+		} else if told.at > 0 && m.now-told.at <= m.cfg.ElectionTick {
+			debt = told.debt
+		}
+		debts = append(debts, debt)
+	}
+	slices.Sort(debts)
+	if debt := debts[len(debts)/2]; !math.IsInf(debt, 1) {
+		return debt
+	}
+	return 0 // no majority answers, so no write can end anyway
 }
 
 // stepFiles takes a message that came with the files of a state.
@@ -543,12 +572,7 @@ func (m *member) finish(s *save) {
 	m.early = nil
 	m.deliver(early)
 	m.deliver(s.then)
-	m.release()
-}
-
-// release sends the acks that waited.
-func (m *member) release() {
-	if !m.behind() {
+	if !m.tree.Behind() {
 		held := m.held
 		m.held = nil
 		m.deliver(held)
@@ -577,9 +601,8 @@ func (m *member) compact() {
 }
 
 // deliver sends messages that waited for something, and gives raft those that
-// are for itself. While this member is behind, the leader gets no acks from it.
-// So it sends no more than maxInflight, and the memory of this member has a
-// limit.
+// are for itself. While this member has no room in memory, the leader gets no
+// acks from it. So it sends no more than maxInflight.
 func (m *member) deliver(msgs []*pb.Message) {
 	for _, msg := range msgs {
 		switch {
@@ -588,7 +611,7 @@ func (m *member) deliver(msgs []*pb.Message) {
 			if err := m.raw.Step(msg); !errors.Is(err, raft.ErrStepPeerNotFound) {
 				m.fail(err)
 			}
-		case msg.GetType() == pb.MsgAppResp && m.behind():
+		case msg.GetType() == pb.MsgAppResp && m.tree.Behind():
 			m.held = append(m.held, msg)
 		default:
 			m.send(msg)
@@ -601,6 +624,9 @@ func (m *member) send(msg *pb.Message) {
 	preVote := msg.GetType() == pb.MsgPreVote || msg.GetType() == pb.MsgPreVoteResp // has a term that did not start
 	if msg.GetType() == pb.MsgProp {
 		msg.LogTerm = new(m.hard.GetTerm()) // raft does not use it here
+	}
+	if msg.GetType() == pb.MsgHeartbeatResp {
+		msg.Index = new(uint64(m.debt * 1000)) // nor this
 	}
 	switch {
 	case msg.GetTerm() > m.term && !preVote:

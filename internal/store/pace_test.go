@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	pb "go.etcd.io/raft/v3/raftpb"
+
 	"github.com/tonywonguf/keel/internal/lsm"
 )
 
@@ -117,5 +119,53 @@ func TestPaceHalvesWithEachTable(t *testing.T) {
 	g.tick(1)
 	if m.budget != -500+13 {
 		t.Errorf("budget %d after a write that was too large, want %d", m.budget, -500+13)
+	}
+}
+
+// The leader hears the debts of the others. A minority does not count, and a
+// member that does not answer counts as the slowest one.
+func TestPaceOfAMajority(t *testing.T) {
+	g := newGroup(t, 5, lsm.Options{MemtableSize: 2000})
+	lead := g.leader()
+	lead.cfg.ElectionTick = 3
+	var others []uint64
+	for id := range g.ms {
+		if id != lead.id {
+			others = append(others, id)
+		}
+	}
+	for _, tc := range []struct {
+		debts   []float64 // of the others, below 0: silent
+		counts  float64
+		allowed int
+	}{
+		{[]float64{0, 0, 0, 0}, 0, math.MaxInt},
+		{[]float64{20, 20, 7, 0}, 7, math.MaxInt},
+		{[]float64{20, 8.5, 9, 10}, 9, 101},
+		{[]float64{-1, 20, 9, 2}, 9, 101},
+		{[]float64{-1, -1, 10, 9}, 10, 51},
+		{[]float64{-1, -1, -1, 10}, 0, math.MaxInt},
+	} {
+		clear(lead.debts)
+		lead.now += 100
+		for i, debt := range tc.debts {
+			id, sender := others[i], g.ms[others[i]]
+			if debt < 0 {
+				lead.debts[id] = told{20, lead.now - 4}
+				continue
+			}
+			sender.debt = debt
+			msg := &pb.Message{Type: pb.MsgHeartbeatResp.Enum(), From: new(id), To: new(lead.id), Term: new(lead.hard.GetTerm())}
+			sender.send(msg)
+			sender.out.msgs = nil
+			lead.step(msg)
+		}
+		lead.budget = 0
+		if lead.pace(); lead.othersDebt() != tc.counts || lead.budget != tc.allowed {
+			t.Errorf("%v: debt %v and budget %d, want %v and %d", tc.debts, lead.othersDebt(), lead.budget, tc.counts, tc.allowed)
+		}
+	}
+	if follower := g.ms[others[0]]; follower.full() {
+		t.Error("a follower is full")
 	}
 }

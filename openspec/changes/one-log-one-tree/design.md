@@ -57,14 +57,16 @@ The read joins the next leadership check. When the member has applied the index 
 
 A merge ends with the same mark. So flush, merge and log compaction are one atomic step each, and the log is the only file that ever changes. One flush and one merge can run at the same time, because a merge of level 0 takes seconds and the next table in memory can be full before its end. Their marks go into the log one after the other, and each list of files starts from the one before.
 
-**The log has the first right to the disk.** The disk answers its syncs in order. So a job that syncs a large file holds up the log. Each large file, a new segment too, is synced in steps of 512 KiB. Before, a segment had one sync of 16 MiB. With 256 clients on a GitHub runner the p99 of a write went from 69 to 23 ms by this one change. The loop itself does not wait for the disk, except to read the old value of a compare-and-swap: a goroutine deletes the old files.
+**The log has the first right to the disk.** The disk answers its syncs in order. So a job that syncs a large file holds up the log. Each large file, a new segment too, is synced in steps of 512 KiB. A flush or merge that is in no hurry also rests after each step as long as its sync took. Before, a segment had one sync of 16 MiB. With 256 clients on a GitHub runner the p99 of a write went from 69 to 23 ms by this one change. The loop itself does not wait for the disk, except to read the old value of a compare-and-swap: a goroutine deletes the old files.
 
 **A write pays for the merges that it causes.** Each byte is written again up to 20 times by merges. So clients can write faster than the merges can follow. The first version of this design stopped all writes at 12 tables in level 0. Level 0 also went before all other levels, so level 1 grew without a limit, and each merge into it became longer. In the benchmark with 4 GB of data no write ended for more than 20 s, and one restart took 151 s. Now there are two rules:
 
 1. The deepest level that is over its limit is merged first. A merge of level 0 takes only its 4 oldest tables. So each merge goes into a level with room, and its size has a limit.
-2. A tree knows its debt: the tables of level 0, and what the other levels have over their limits, counted in memory tables. Up to 8 is normal. From there each table more halves the pace of the member. The leader takes no more writes than its pace allows, and a follower holds its acks back. So a commit has the pace of a majority, and one slow member slows nobody.
+2. A tree knows its debt: the tables of level 0, and what the other levels have over their limits, counted in memory tables. Up to 8 is normal. From there each table more halves the rate of writes that the leader takes. The followers send their debt with each answer to a heartbeat. The leader counts its own debt and the one that no more than a minority is above. So one slow follower slows nobody.
 
 The rate then settles where the merges keep up. A model with the real member and tree and a slow disk runs 50 minutes of overload in 2 seconds. Before, its longest pause was 31 s, and the pauses became longer. Now it is below 1 s, and the rate is 30 percent higher. RocksDB has the same brake with fixed steps, and bLSM gave the idea that a write must pay early.
+
+In a first try each follower braked itself and held its acks back. That was wrong: a follower that had to catch up after a restart did this at the slow pace too.
 
 ### 4. A follower that is far behind
 
