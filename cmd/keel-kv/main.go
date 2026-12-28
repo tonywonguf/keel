@@ -10,6 +10,8 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +49,16 @@ func parsePeers(s string) (map[uint64]string, error) {
 	return out, nil
 }
 
+// memoryLimit returns the memory limit of the control group of this process, or
+// 0 if there is none.
+func memoryLimit(selfCgroup, root string) int64 {
+	b, _ := os.ReadFile(selfCgroup)
+	_, group, _ := strings.Cut(strings.TrimSpace(string(b)), "0::")
+	b, _ = os.ReadFile(filepath.Join(root, group, "memory.max"))
+	limit, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64) // "max": no limit
+	return limit
+}
+
 // lockWait is longer than the grace period of a pod (30 s by default).
 const lockWait = time.Minute
 
@@ -67,6 +79,13 @@ func main() {
 	)
 	flag.Parse()
 	logger := log.New(os.Stderr, "keel-kv ", log.LstdFlags|log.Lmicroseconds)
+
+	// Without this, Go lets the heap grow to twice its live size, and the kernel
+	// kills the process at the limit of the container.
+	if limit := memoryLimit("/proc/self/cgroup", "/sys/fs/cgroup"); limit > 0 && os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(limit / 10 * 9)
+		logger.Printf("node %d: memory limit %d MiB, of it 90 percent for the heap", *id, limit>>20)
+	}
 
 	pm, err := parsePeers(*peers)
 	if err != nil {

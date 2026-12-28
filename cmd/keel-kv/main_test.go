@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,37 @@ func TestOneProcessForEachDataDir(t *testing.T) {
 	}
 	if got := b.do(t, http.MethodGet, b.url(t)+"/kv/k", ""); !strings.Contains(got, "v2") {
 		t.Errorf("after the first process died, the second one reads %q", got)
+	}
+}
+
+func TestMemoryLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		self, file, max string
+		want            int64
+	}{
+		"container":       {"0::/\n", "memory.max", "536870912\n", 512 << 20},
+		"systemd scope":   {"0::/user.slice/x.scope\n", "user.slice/x.scope/memory.max", "1000\n", 1000},
+		"no limit":        {"0::/\n", "memory.max", "max\n", 0},
+		"old groups":      {"5:memory:/x\n1:cpu:/\n", "other", "7\n", 0},
+		"another group":   {"0::/a\n", "b/memory.max", "7\n", 0},
+		"both kinds, new": {"5:memory:/x\n0::/y\n", "y/memory.max", "7\n", 7},
+	} {
+		root := t.TempDir()
+		self := filepath.Join(root, "self")
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, tc.file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for path, content := range map[string]string{self: tc.self, filepath.Join(root, tc.file): tc.max} {
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := memoryLimit(self, root); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
+	}
+	if got := memoryLimit("/does/not/exist", t.TempDir()); got != 0 {
+		t.Errorf("no file: %d", got)
 	}
 }
 
