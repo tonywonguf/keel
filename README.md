@@ -379,6 +379,10 @@ start on a system with no default network route.
   no action without quorum, status), the start script with a stub keel-kv,
   and an envtest suite against a real kube-apiserver.
 - End-to-end on kind: see [docs/e2e.md](docs/e2e.md).
+- GitHub runs the unit tests and a short end-to-end test (5 pod kills, 5
+  crashes, 2 partitions) for each pull request. The long run is
+  `gh workflow run e2e.yml --ref BRANCH -f kills=100 -f partitions=20`
+  ([.github/workflows](.github/workflows)).
 - Mutation testing: see [docs/mutation.md](docs/mutation.md).
 
 ## Faults of older versions
