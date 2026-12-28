@@ -247,6 +247,32 @@ func TestFullLeaderTakesNoWrites(t *testing.T) {
 
 // After a transfer raft goes on behind the files, and after a failed one it
 // starts again from what the member had.
+// The limit keeps one message below maxMessage and lets heartbeats go in
+// between.
+func TestProposalHasALimit(t *testing.T) {
+	g := newGroup(t, 3, lsm.Options{})
+	lead := g.leader()
+	f := g.ms[lead.id%3+1] // it sends its writes to the leader
+	const size, writes = maxBatch / 4, 10
+	for range writes {
+		f.do(&request{op: opPut, data: command{op: opPut, key: "k", value: make([]byte, size)}.encode(), done: func(result) {}})
+	}
+	total := 0
+	for _, msg := range f.testStep(t, nil).msgs {
+		if msg.GetType() != pb.MsgProp {
+			continue
+		}
+		// Four values and their keys are more than maxBatch.
+		if n := len(msg.GetEntries()); n > 4 {
+			t.Errorf("a proposal with %d writes of %d bytes", n, size)
+		}
+		total += len(msg.GetEntries())
+	}
+	if total != writes {
+		t.Errorf("proposed %d writes, want %d", total, writes)
+	}
+}
+
 func TestFilesSentTellsRaft(t *testing.T) {
 	g := newGroup(t, 3, tiny)
 	lead := g.leader()
