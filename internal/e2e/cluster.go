@@ -236,7 +236,7 @@ func (c *Cluster) WaitHealthy(ctx context.Context, n int, timeout time.Duration)
 }
 
 // WaitLeader polls the given members (by pod IP, no API server call) until
-// one other than not says it leads in a term above minTerm. It returns the new
+// one other than not (0: any) says it leads in a term above minTerm. It returns the new
 // leader id.
 func (c *Cluster) WaitLeader(ctx context.Context, ms []Member, not, minTerm uint64, timeout time.Duration) (uint64, error) {
 	deadline := time.Now().Add(timeout)

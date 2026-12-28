@@ -589,7 +589,13 @@ func (d *driver) killOnce(ctx context.Context, l *load, n int, mode string) kill
 		return r
 	}
 	r.DeadMS = ms(tDead - tKill)
-	newLead, err := d.c.WaitLeader(ctx, mem, lead.ID(), lead.Status.Term, 30*time.Second)
+	not := lead.ID()
+	if mode == "crashes" {
+		// Kubernetes starts the crashed process again in the same pod, and it can
+		// win the election.
+		not = 0
+	}
+	newLead, err := d.c.WaitLeader(ctx, mem, not, lead.Status.Term, 30*time.Second)
 	if err != nil {
 		r.Error = err.Error()
 	}
