@@ -17,3 +17,5 @@ jobs:
           go-version-file: go.mod
       - run: make lint
       - run: make test
+      - name: The load tool, a module of its own
+        run: cd bench/load && go vet ./... && go test ./...
