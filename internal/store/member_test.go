@@ -219,6 +219,75 @@ func TestHintOfADeadLeader(t *testing.T) {
 	}
 }
 
+// Two members can ask at the same moment, and a member with an older log can be
+// the last one that asked. The next try must not wait for the election timeout.
+func TestHintWithoutAMajorityIsTriedAgain(t *testing.T) {
+	for _, test := range []string{"split vote", "the first one asks too early", "nobody answers"} {
+		g := newGroup(t, 3, lsm.Options{})
+		old := g.leader()
+		g.write(old, "a")
+		var others []*member
+		for id := uint64(1); id <= 3; id++ {
+			if id != old.id {
+				others = append(others, g.ms[id])
+			}
+		}
+		first, second := others[0], others[1]
+		if test == "the first one asks too early" {
+			g.down[second.id] = true // it misses a write
+			g.write(old, "b")
+			g.down[second.id] = false
+		}
+		g.down[old.id] = true
+		first.leaderDied(old.id)
+		if test == "nobody answers" {
+			g.down[second.id] = true
+			asked := 0
+			for range 9 {
+				if slices.Contains(types(first.testStep(t, nil).msgs), pb.MsgPreVote) {
+					asked++
+				}
+				first.tick()
+			}
+			if asked != 5 {
+				t.Errorf("%s: the member asked %d times in 9 ticks, want 5", test, asked)
+			}
+			continue
+		}
+		if test != "split vote" {
+			g.run() // the second one still knows the leader and refuses
+		}
+		second.leaderDied(old.id)
+		if out := second.testStep(t, nil); len(out.msgs) > 0 {
+			t.Fatalf("%s: messages %v before its turn", test, types(out.msgs))
+		}
+		second.tick()
+		if test == "split vote" { // the messages of both are on the way at the same time
+			for range 6 {
+				outs := []outputs{first.testStep(t, nil), second.testStep(t, nil)}
+				for i, out := range outs {
+					others[i].saved(out.saves, false, nil)
+					for _, msg := range out.msgs {
+						if msg.GetTo() == others[1-i].id {
+							others[1-i].step(msg)
+						}
+					}
+				}
+			}
+		}
+		g.run()
+		for _, m := range others {
+			if m.leads {
+				t.Fatalf("%s: member %d leads already, so this tests nothing", test, m.id)
+			}
+		}
+		since := first.now
+		if next := g.leader(); next.now-since > 3 {
+			t.Errorf("%s: a leader after %d ticks, want 3 or less", test, next.now-since)
+		}
+	}
+}
+
 // A leader without room in its log takes no writes. They wait, and the writes
 // of other members are dropped.
 func TestFullLeaderTakesNoWrites(t *testing.T) {

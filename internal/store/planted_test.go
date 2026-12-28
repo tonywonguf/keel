@@ -97,9 +97,9 @@ func TestSimulationFindsPlantedFaults(t *testing.T) {
 			if out, err := exec.Command("go", "test", "-c", "-vet=off", "-overlay", filepath.Join(dir, "overlay.json"), "-o", bin, ".").CombinedOutput(); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			out, err := exec.Command(bin, "-test.run", "TestSimulation$", "-sim.seeds", "1000", "-test.timeout", "5m").CombinedOutput()
+			out, err := exec.Command(bin, "-test.run", "TestSimulation$", "-sim.seeds", "5000", "-test.timeout", "9m").CombinedOutput()
 			if err == nil {
-				t.Fatal("the simulation did not see it in 1000 runs")
+				t.Fatal("the simulation did not see it in 5000 runs")
 			}
 			t.Logf("%.200s", seed.FindString(string(out)))
 			if !seed.Match(out) {

@@ -45,6 +45,10 @@ When the process of the leader ends and its machine still answers, the other mem
 - **WHEN** the port of the leader refuses connections and its streams are closed
 - **THEN** a new leader takes writes in less than half of the election timeout
 
+#### Scenario: Split vote after the hint
+- **WHEN** two members ask for votes at the same moment, or one asks before the other has the hint
+- **THEN** they ask again one after the other, and a leader exists within 3 ticks
+
 #### Scenario: False hint
 - **WHEN** the port of a living leader is closed for a time below the election timeout, packets are lost, or a disk is slow
 - **THEN** the leader and the term stay the same

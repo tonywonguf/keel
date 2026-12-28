@@ -76,7 +76,7 @@ Each of these was a fault in a first version of this design.
 
 ### 6. The hint of a dead leader
 
-A follower gets the hint when the port of the leader refuses a connection and the leader has no open stream to the follower. It then forgets the leader and starts the pre-vote, the first follower at once and each other one a tick later. The pre-vote and the quorum check stay. So a wrong hint of one member changes nothing: the others still hear the leader and refuse. A machine that is dead or cut off sends no refusal, and then the election timeout counts as before.
+A follower gets the hint when the port of the leader refuses a connection and the leader has no open stream to the follower. It then forgets the leader and starts the pre-vote, the first follower at once and each other one a tick later. Without a leader they go around again, because votes can be split and a member without the hint refuses (4 of 400 crashes needed 0.9 to 1.8 s before this repair). The pre-vote and the quorum check stay. So a wrong hint of one member changes nothing: the others still hear the leader and refuse. A machine that is dead or cut off sends no refusal, and then the election timeout counts as before.
 
 ### 7. Membership
 

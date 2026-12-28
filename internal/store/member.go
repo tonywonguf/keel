@@ -273,7 +273,7 @@ func (m *member) tick() {
 	m.now++
 	m.raw.Tick()
 	if m.now == m.campaign && m.lead == raft.None {
-		m.fail(m.raw.Campaign())
+		m.askForVotes()
 	}
 	m.waiting = m.expire(m.waiting, ErrDropped) // raft never had them
 	m.sent = m.expire(m.sent, ErrTimeout)
@@ -346,8 +346,15 @@ func (m *member) leaderDied(id uint64) {
 	voters = slices.DeleteFunc(voters, func(v uint64) bool { return v == id })
 	m.campaign = m.now + max(0, slices.Index(voters, m.id))
 	if m.campaign == m.now {
-		m.fail(m.raw.Campaign())
+		m.askForVotes()
 	}
+}
+
+// askForVotes asks again after all others had their turn, until there is a
+// leader. Votes can be split, and a member that had no hint yet refuses.
+func (m *member) askForVotes() {
+	m.fail(m.raw.Campaign())
+	m.campaign = m.now + len(m.conf.GetVoters()) - 1
 }
 
 // filesSent is called at the end of a transfer. Raft waits for it.
