@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: parts of bench/compare.sh
+        description: parts of bench/compare.sh, or crosscheck
         default: "main rate"
       rounds:
         description: how many times each part runs
@@ -39,6 +39,7 @@ jobs:
       OLD: 580419f2bc5784ae87f8e667ec4c27a3771b26a1
       ETCD: v3.7.5
       ETCD_SHA256: c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4
+      ETCD_COMMIT: fa584c3d18508839a18415675572391aeacd0646
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +58,12 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/etcd.tgz" "https://github.com/etcd-io/etcd/releases/download/$ETCD/etcd-$ETCD-linux-amd64.tar.gz"
           echo "$ETCD_SHA256  $RUNNER_TEMP/etcd.tgz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/etcd.tgz" -C bin --strip-components=1 "etcd-$ETCD-linux-amd64/etcd"
+      - name: Benchmark tool of etcd
+        if: contains(inputs.parts, 'crosscheck')
+        run: |
+          git clone -q --depth 1 -b "$ETCD" https://github.com/etcd-io/etcd "$RUNNER_TEMP/etcd"
+          test "$(git -C "$RUNNER_TEMP/etcd" rev-parse HEAD)" = "$ETCD_COMMIT"
+          (cd "$RUNNER_TEMP/etcd" && go build -trimpath -o "$GITHUB_WORKSPACE/bin/benchmark" ./tools/benchmark)
       - name: Room and memory limits for the part "large"
         if: contains(inputs.parts, 'large')
         run: |
@@ -88,7 +95,12 @@ jobs:
           for r in $(seq "$ROUNDS"); do
             for part in $PARTS; do
               echo "$(date -u +%FT%TZ) $part, round $r, load $(cat /proc/loadavg)"
-              LOAD=$PWD/bin/load bench/compare.sh "$part" "$RUNNER_TEMP/data" out "${pairs[@]}"
+              export LOAD=$PWD/bin/load
+              if [ "$part" = crosscheck ]; then
+                bench/crosscheck.sh "$RUNNER_TEMP/data" out bin/etcd bin/benchmark
+              else
+                bench/compare.sh "$part" "$RUNNER_TEMP/data" out "${pairs[@]}"
+              fi
             done
           done 2>&1 | tee out/log.txt
       - name: Report
