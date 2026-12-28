@@ -341,6 +341,11 @@ func (w *world) up() (out []*simMember) {
 
 // event does one random thing.
 func (w *world) event(faults bool) {
+	// The release of an old view deletes files. So it can cut the power of a
+	// member that has no event at that moment.
+	for _, s := range w.up() {
+		w.checkPower(s)
+	}
 	if faults {
 		w.fault()
 	}
@@ -768,6 +773,9 @@ func (w *world) answers() {
 				w.fail("a read got the state at %d, but %d was visible before it started", o.applied, o.floor)
 			}
 			got, ok, err := o.res.view.Get(o.key)
+			if errors.Is(err, disk.ErrPower) {
+				continue // the release of the view before this one, see event
+			}
 			if err != nil {
 				w.fail("get: %v", err)
 			}
@@ -1007,12 +1015,10 @@ func (w *world) changeMembers() {
 func (w *world) finish() {
 	clear(w.cut)
 	w.drop, w.crash, w.tick = 0, 0, 0.02
+	for _, s := range w.up() {
+		w.checkPower(s)
+	}
 	for _, s := range w.members {
-		// The last event can have cut the power of a member that did nothing
-		// since then, for example when an old view was released.
-		if s.m != nil {
-			w.checkPower(s)
-		}
 		s.disk.PowerOffAt = 0
 	}
 	quiet := func() bool {
