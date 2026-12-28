@@ -47,13 +47,28 @@ keel had 1.2 to 1.6 times the throughput of etcd from 16 clients on. With one
 writing client the two are close, and etcd had the better p99 in two of the
 three runs.
 
+The same on a laptop with a real disk (Ryzen 7 4800H, 6 cores, NVMe disk Samsung 990
+PRO, ext4), [median of 5 rounds](bench/results/2026-12-28-one-log-one-tree/laptop):
+
+| Load | Old | New | etcd 3.7.5 |
+|---|---|---|---|
+| 3 members, writes, 1 client | 77 (11.9 / 20.0) | 317 (3.15 / 6.25) | 206 (3.72 / 16.1) |
+| 3 members, writes, 64 clients | 931 (77.4 / 99.0) | 9,064 (6.25 / 15.1) | 1,857 (32.1 / 60.9) |
+| 3 members, writes, 256 clients | 2,244 (119 / 450) | 20,819 (11.5 / 29.9) | 6,215 (41.6 / 71.6) |
+| 3 members, reads, 1 client | 2,320 (0.42 / 0.60) | 3,748 (0.26 / 0.37) | 2,067 (0.46 / 0.76) |
+| 3 members, reads, 64 clients | 4,068 (12.2 / 27.1) | 28,646 (1.96 / 6.82) | 20,385 (2.88 / 7.71) |
+| 3 members, reads, 256 clients | 4,110 (48.0 / 95.2) | 35,420 (6.27 / 21.9) | 27,458 (8.67 / 21.6) |
+
+A sync costs much more here than on the virtual disk, so the difference for
+writes is larger.
+
 Why keel is faster than etcd here:
 
 - **A cheaper sync.** The log segments of keel are full of zeros before their
   first use, so a sync changes no metadata of the file system. etcd reserves its
   log space with `fallocate`, and then each sync also writes the journal of the
-  file system. On this runner the first kind takes 0.18 ms and the second 0.42 ms
-  (`machine.txt`).
+  file system. On the runner the first kind takes 0.18 ms and the second 0.42 ms, on
+  the laptop 1.4 ms and 5.4 ms (`machine.txt`).
 - **Less work for each request.** keel keeps no old versions of a key and no index
   of all keys in memory, and it has no watch and no transactions. A store with
   the functions of etcd loses a part of this advantage.
