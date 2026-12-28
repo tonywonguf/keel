@@ -162,9 +162,17 @@ func (cl *cluster) measure(ctx context.Context, c config, op string, n int) (res
 	if c.profile != "" {
 		prof = cl.saveProfiles(c.profile, fmt.Sprintf("%s-n%d-%s-c%d", c.label, c.nodes, op, n), c.duration)
 	}
-	cpu0, thr0 := cl.cpu(), throttledPeriods()
+	cpu0, thr0, disk0 := cl.cpu(), throttledPeriods(), cl.written()
+	syncs := 0
+	if cl.syncs != nil {
+		syncs = cl.syncs.total()
+	}
 	time.Sleep(time.Until(end))
-	cpu1, thr1 := cl.cpu(), throttledPeriods()
+	if cl.syncs != nil {
+		res.Syncs = cl.syncs.total() - syncs
+	}
+	cpu1, thr1, disk1 := cl.cpu(), throttledPeriods(), cl.written()
+	res.MemberMB = cl.memory()
 	wg.Wait()
 	if prof != nil {
 		prof.Wait()
@@ -178,9 +186,62 @@ func (cl *cluster) measure(ctx context.Context, c config, op string, n int) (res
 	ms := func(q float64) float64 { return float64(percentile(lats, q).Microseconds()) / 1000 }
 	res.P50, res.P90, res.P99, res.P999, res.Max = ms(50), ms(90), ms(99), ms(99.9), ms(100)
 	res.Throttle = thr1 - thr0
+	res.WriteMB = (disk1 - disk0) / sec / 1e6
 	res.OwnCPU = (cpu1.own - cpu0.own) / sec
 	res.OtherCPU = max(0, (cpu1.busy-cpu0.busy)/sec-res.OwnCPU)
 	return res, nil
+}
+
+// measureRestart kills all members and waits until each one answers a
+// linearizable read.
+func (cl *cluster) measureRestart(ctx context.Context, c config) (result, error) {
+	res := result{
+		Time: time.Now().UTC().Format(time.RFC3339), Label: c.label, System: c.system,
+		Nodes: c.nodes, Op: "restart", Keys: c.keys, Value: c.value, Ops: 1,
+	}
+	cpu, thr, begin := cl.cpu(), throttledPeriods(), time.Now()
+	self := procTicks(os.Getpid()) / ticksPerSecond
+	if err := cl.restart(); err != nil {
+		return res, err
+	}
+	if err := cl.waitReady(ctx, 5*time.Minute); err != nil {
+		return res, err
+	}
+	res.Seconds = time.Since(begin).Seconds()
+	// The new processes start with no CPU time.
+	now := cl.cpu()
+	res.OwnCPU = (now.own - self) / res.Seconds
+	res.OtherCPU = max(0, (now.busy-cpu.busy)/res.Seconds-res.OwnCPU)
+	res.Throttle, res.MemberMB = throttledPeriods()-thr, cl.memory()
+	res.P50 = res.Seconds * 1000
+	return res, nil
+}
+
+// written returns the bytes that all members sent to the disk.
+func (cl *cluster) written() (sum float64) {
+	for _, cmd := range cl.cmds {
+		sum += procField(cmd.Process.Pid, "io", "write_bytes:")
+	}
+	return sum
+}
+
+// memory returns the resident memory of the largest member in MB.
+func (cl *cluster) memory() (most float64) {
+	for _, cmd := range cl.cmds {
+		most = max(most, procField(cmd.Process.Pid, "status", "VmRSS:")*1024/1e6)
+	}
+	return most
+}
+
+// procField reads a number from a file with lines "name value".
+func procField(pid int, file, name string) (v float64) {
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, file))
+	for line := range strings.Lines(string(b)) {
+		if rest, ok := strings.CutPrefix(line, name); ok {
+			_, _ = fmt.Sscan(rest, &v)
+		}
+	}
+	return v
 }
 
 // percentile returns the nearest-rank percentile of sorted samples.

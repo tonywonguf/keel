@@ -20,12 +20,12 @@ var (
 
 	actionsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "keel_operator_actions_total",
-		Help: "Disruptive actions by kind: add_member, remove_member, transfer_leader, scale_up, scale_down, delete_pod.",
+		Help: "Disruptive actions by kind: add_member, promote_member, remove_member, transfer_leader, scale_up, scale_down, delete_pod.",
 	}, []string{"namespace", "name", "action"})
 
 	membersGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "keel_kvcluster_members",
-		Help: "Raft members as the leader reports them.",
+		Help: "Raft members with a vote, as the leader reports them.",
 	}, []string{"namespace", "name"})
 
 	readyMembersGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{

@@ -22,6 +22,33 @@ type cluster struct {
 	cmds    []*exec.Cmd
 	logs    []*os.File
 	stopped sync.Once
+	syncs   *syncCounter // counts the sync calls, if set
+}
+
+// newCmd prepares one member process. It dies with this process, also when
+// this process is killed.
+func newCmd(path string, args []string, out *os.File) *exec.Cmd {
+	cmd := exec.Command(path, args...)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	return cmd
+}
+
+// restart kills all members at once and starts them again with their data.
+func (cl *cluster) restart() error {
+	for _, cmd := range cl.cmds {
+		_ = cmd.Process.Kill()
+	}
+	for _, cmd := range cl.cmds {
+		_ = cmd.Wait()
+	}
+	for i, old := range cl.cmds {
+		cl.cmds[i] = newCmd(old.Path, old.Args[1:], cl.logs[i])
+		if err := cl.cmds[i].Start(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func startCluster(c config, dir string) (*cluster, error) {
@@ -67,15 +94,21 @@ func startCluster(c config, dir string) (*cluster, error) {
 			return nil, err
 		}
 		cl.logs = append(cl.logs, lf)
-		cmd := exec.Command(c.bin, append(args, c.args...)...)
-		cmd.Stdout, cmd.Stderr = lf, lf
-		// The members die with this process, also when it is killed.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+		cl.cmds = append(cl.cmds, newCmd(c.bin, append(args, c.args...), lf))
+	}
+	if c.syncs {
+		cl.syncs = &syncCounter{}
+		if err := cl.syncs.start(cl.cmds); err != nil {
+			cl.stop()
+			return nil, err
+		}
+		return cl, nil
+	}
+	for _, cmd := range cl.cmds {
 		if err := cmd.Start(); err != nil {
 			cl.stop()
 			return nil, err
 		}
-		cl.cmds = append(cl.cmds, cmd)
 	}
 	return cl, nil
 }
@@ -83,7 +116,9 @@ func startCluster(c config, dir string) (*cluster, error) {
 func (cl *cluster) stop() {
 	cl.stopped.Do(func() {
 		for _, cmd := range cl.cmds {
-			_ = cmd.Process.Kill()
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
 		}
 		for _, cmd := range cl.cmds {
 			_ = cmd.Wait()

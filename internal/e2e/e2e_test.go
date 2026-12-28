@@ -17,8 +17,8 @@ import (
 
 	"github.com/anishathalye/porcupine"
 	"github.com/tonywonguf/keel/internal/history"
-	"github.com/tonywonguf/keel/internal/kv"
 	"github.com/tonywonguf/keel/internal/kvclient"
+	"github.com/tonywonguf/keel/internal/store"
 )
 
 func msd(n int) time.Duration { return time.Duration(n) * time.Millisecond }
@@ -145,7 +145,7 @@ func (f *fakeStore) Get(_ context.Context, key string) (string, error) {
 	defer f.mu.Unlock()
 	v, ok := f.data[key]
 	if !ok {
-		return "", kv.ErrNotFound
+		return "", store.ErrNotFound
 	}
 	return v, nil
 }
@@ -245,8 +245,8 @@ func TestCheckAckedReadErrors(t *testing.T) {
 
 func TestClassify(t *testing.T) {
 	no := false
-	notApplied := &kv.StatusError{Code: 503, Body: kv.ErrorResp{Applied: &no}}
-	timeout := &kv.StatusError{Code: 504}
+	notApplied := &store.StatusError{Code: 503, Body: store.ErrorResp{Applied: &no}}
+	timeout := &store.StatusError{Code: 504}
 	refused := fmt.Errorf("dial: %w", syscall.ECONNREFUSED)
 	for _, c := range []struct {
 		op   string
@@ -282,11 +282,11 @@ func (f *flakyStore) Put(ctx context.Context, key, value string) error {
 	switch n % 6 {
 	case 1:
 		no := false
-		return &kv.StatusError{Code: 503, Body: kv.ErrorResp{Applied: &no}}
+		return &store.StatusError{Code: 503, Body: store.ErrorResp{Applied: &no}}
 	case 3:
 		// Unknown outcome; here the write does happen.
 		_ = f.fakeStore.Put(ctx, key, value)
-		return &kv.StatusError{Code: 504}
+		return &store.StatusError{Code: 504}
 	case 5:
 		return fmt.Errorf("dial: %w", syscall.ECONNREFUSED)
 	}
@@ -346,7 +346,7 @@ func pod(name string, ready bool) *corev1.Pod {
 func status(id, leader, term uint64, members ...uint64) *kvclient.Status {
 	st := &kvclient.Status{ID: id, Leader: leader, Term: term}
 	for _, m := range members {
-		st.Members = append(st.Members, kvclient.Member{ID: m})
+		st.Members = append(st.Members, kvclient.Member{ID: m, PeerURL: fmt.Sprintf("http://kv-%d.kv-peer.ns.svc:2380", m-1)})
 	}
 	return st
 }
@@ -376,10 +376,26 @@ func TestLeaderAndHealthy(t *testing.T) {
 	if ok, why := Healthy(stale, 3); ok || !strings.Contains(why, "follows 1") {
 		t.Fatalf("stale follower healthy: %v %s", ok, why)
 	}
-	// A pod whose status id does not match its ordinal is not a leader.
-	wrong := []Member{{Ordinal: 0, Pod: pod("kv-0", true), Status: status(2, 2, 9)}}
-	if _, ok := Leader(wrong); ok {
-		t.Fatal("mismatched id counted as leader")
+	// The leader knows the pod kv-0 as member 1 and not as member 7.
+	other := append([]Member(nil), ms...)
+	other[0].Status = status(7, 2, 5, 1, 2, 3)
+	if ok, why := Healthy(other, 3); ok || !strings.Contains(why, "kv-0 with id 7") {
+		t.Fatalf("pod with another id: %v %s", ok, why)
+	}
+	// Pod names and raft ids are independent.
+	grown := append([]Member(nil), ms...)
+	grown[2].Status = status(9, 2, 5, 1, 2, 9)
+	grown[1].Status = status(2, 2, 5, 1, 2, 9)
+	grown[1].Status.Members[2].PeerURL = "http://kv-2.kv-peer.ns.svc:2380"
+	if ok, why := Healthy(grown, 3); !ok {
+		t.Fatalf("member 9 in pod kv-2: %s", why)
+	}
+	grown[1].Status.Members[2].Learner = true
+	if ok, why := Healthy(grown, 3); ok || !strings.Contains(why, "kv-2 with id 9") {
+		t.Fatalf("a learner counts as healthy: %v %s", ok, why)
+	}
+	if id := (Member{}).ID(); id != 0 {
+		t.Fatalf("id of a silent pod = %d", id)
 	}
 	notReady := append([]Member(nil), ms...)
 	notReady[2].Pod = pod("kv-2", false)
@@ -406,7 +422,7 @@ func TestLeaderAndHealthy(t *testing.T) {
 	}
 }
 
-func TestOrdinalAndRange(t *testing.T) {
+func TestOrdinalAndReady(t *testing.T) {
 	for _, c := range []struct {
 		pod  string
 		ord  int32
@@ -416,9 +432,6 @@ func TestOrdinalAndRange(t *testing.T) {
 		if ord != c.ord || ok != c.okay {
 			t.Errorf("Ordinal(%s) = %d %v", c.pod, ord, ok)
 		}
-	}
-	if r := Range(3); len(r) != 3 || r[0] != 1 || r[2] != 3 {
-		t.Fatalf("Range(3) = %v", r)
 	}
 	if !PodReady(pod("a", true)) || PodReady(pod("a", false)) || PodReady(&corev1.Pod{}) {
 		t.Fatal("PodReady wrong")

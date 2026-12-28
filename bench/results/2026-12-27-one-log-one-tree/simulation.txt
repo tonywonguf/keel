@@ -1,0 +1,36 @@
+10,200 simulated clusters (seeds 500000 to 510199), no failure, 6 processes, 165 s each.
+go test ./internal/store -run 'TestSimulation$' -v -sim.seeds=1700 -sim.first=500000 (then 501700, ...)
+
+ack held back                              5324905
+all members lost power                     6735
+disk stalled                               23359
+files after files                          8
+files refused                              706
+files sent                                 15864
+flush                                      393432
+flush on a full disk                       23379
+hint that the leader is dead               60704
+illegal change of the members              1586
+job of no use after files                  423
+job waits for the list of another job      16582
+leader refused writes                      10125862
+learner added                              11107
+learner promoted                           7642
+log kept for a slow member                 5026612
+member removed                             7008
+merge                                      82054
+merge to level 2 or deeper                 4817
+new leader                                 215529
+old view read again                        174147
+partition                                  49043
+power lost                                 61830
+power lost at the start of a leader        7351
+power lost in a disk operation             17774
+process killed                             20827
+read                                       1924259
+start with files                           65412
+start without files                        52459
+stuck leader replaced                      4450
+write acknowledged                         3136677
+write refused                              662992
+write with unknown outcome                 2881338

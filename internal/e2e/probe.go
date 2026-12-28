@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tonywonguf/keel/internal/kv"
+	"github.com/tonywonguf/keel/internal/store"
 )
 
 // ProbeEvent is one probe write. Times count from the shared start time.
@@ -20,7 +20,7 @@ type ProbeEvent struct {
 	OK   bool          `json:"ok"`
 }
 
-// Putter writes one key. kv.Client implements it.
+// Putter writes one key. store.Client implements it.
 type Putter interface {
 	Put(ctx context.Context, key, value string) error
 }
@@ -143,7 +143,7 @@ func LongestGap(events []ProbeEvent, from, to time.Duration) time.Duration {
 	return gap
 }
 
-// Getter reads one key. kv.Client implements it.
+// Getter reads one key. store.Client implements it.
 type Getter interface {
 	Get(ctx context.Context, key string) (string, error)
 }
@@ -181,7 +181,7 @@ func (p *Prober) CheckAcked(ctx context.Context, g Getter, workers, tries int) L
 					rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 					got, err := g.Get(rctx, key)
 					cancel()
-					if err == nil || errors.Is(err, kv.ErrNotFound) {
+					if err == nil || errors.Is(err, store.ErrNotFound) {
 						mu.Lock()
 						if err != nil || got != want {
 							res.Lost = append(res.Lost, key)
@@ -212,8 +212,8 @@ func (p *Prober) CheckAcked(ctx context.Context, g Getter, workers, tries int) L
 
 // NewKVClient returns a client for base URL with no keep-alive connections,
 // so that each request through a Service picks a backend pod again.
-func NewKVClient(base string, timeout time.Duration) *kv.Client {
-	return &kv.Client{BaseURL: base, HTTP: &http.Client{
+func NewKVClient(base string, timeout time.Duration) *store.Client {
+	return &store.Client{BaseURL: base, HTTP: &http.Client{
 		Timeout:   timeout,
 		Transport: &http.Transport{DisableKeepAlives: true},
 	}}

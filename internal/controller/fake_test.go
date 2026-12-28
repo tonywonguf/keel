@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,12 +52,17 @@ func (l *eventLog) reset() {
 }
 
 // fakeKV is an in-memory raft cluster behind the kvclient.Client interface.
-// Endpoints are "fake://<ordinal>", so raft id = ordinal + 1.
+// Endpoints are "fake://<ordinal>".
 type fakeKV struct {
 	mu      sync.Mutex
 	kc      *keelv1.KVCluster
 	log     *eventLog
 	members []uint64
+	// learners are the members without a vote.
+	learners []uint64
+	lastID   uint64
+	// disk holds the raft id on the volume of each pod.
+	disk    map[int32]uint64
 	peerURL map[uint64]string
 	leader  uint64
 	term    uint64
@@ -65,20 +71,20 @@ type fakeKV struct {
 	applied map[uint64]uint64
 	// statusCalls counts Status calls.
 	statusCalls int
-	// failAdd, when set, is returned by AddMember.
-	failAdd error
-	// learners are extra non-voting members in status replies.
-	learners []uint64
+	// failAdd and failPromote, when set, are returned by these calls.
+	failAdd, failPromote error
 	// override changes the status reply of one member, for example to make
 	// it claim leadership in an old term.
 	override map[uint64]func(*kvclient.Status)
 }
 
 func newFakeKV(kc *keelv1.KVCluster, log *eventLog) *fakeKV {
-	f := &fakeKV{kc: kc, log: log, peerURL: map[uint64]string{}, up: map[uint64]bool{}, applied: map[uint64]uint64{}, leader: 1, term: 1, commit: 100}
-	for id := uint64(1); id <= BootstrapMembers; id++ {
+	f := &fakeKV{kc: kc, log: log, peerURL: map[uint64]string{}, up: map[uint64]bool{}, applied: map[uint64]uint64{}, leader: 1, term: 1, commit: 100, disk: map[int32]uint64{}, lastID: BootstrapMembers}
+	for ord := range int32(BootstrapMembers) {
+		id := uint64(ord) + 1
 		f.members = append(f.members, id)
-		f.peerURL[id] = PeerURL(kc, id)
+		f.peerURL[id] = PeerURL(kc, ord)
+		f.disk[ord] = id
 	}
 	return f
 }
@@ -87,12 +93,26 @@ func fakeEndpoint(_ *keelv1.KVCluster, ordinal int32) string {
 	return fmt.Sprintf("fake://%d", ordinal)
 }
 
-func endpointID(ep string) uint64 {
+func (f *fakeKV) endpointID(ep string) uint64 {
 	n, err := strconv.Atoi(strings.TrimPrefix(ep, "fake://"))
 	if err != nil {
 		panic(ep)
 	}
-	return uint64(n) + 1
+	return f.disk[int32(n)]
+}
+
+// startPod plays the start of a process: with an empty disk it asks the
+// cluster for the id of the member at its address.
+func (f *fakeKV) startPod(ord int32) {
+	if f.disk[ord] == 0 {
+		for _, id := range slices.Concat(f.members, f.learners) {
+			if f.peerURL[id] == PeerURL(f.kc, ord) {
+				f.disk[ord] = id
+			}
+		}
+	}
+	f.up[f.disk[ord]] = true
+	f.applied[f.disk[ord]] = 0
 }
 
 func (f *fakeKV) isMember(id uint64) bool { return slices.Contains(f.members, id) }
@@ -101,19 +121,19 @@ func (f *fakeKV) Status(_ context.Context, ep string) (*kvclient.Status, error) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statusCalls++
-	id := endpointID(ep)
+	id := f.endpointID(ep)
 	if !f.up[id] {
 		return nil, errors.New("connection refused")
 	}
 	st := &kvclient.Status{ID: id, Term: f.term, Commit: f.commit, Applied: f.applied[id]}
-	if f.isMember(id) && f.up[f.leader] {
+	if (f.isMember(id) || slices.Contains(f.learners, id)) && f.up[f.leader] {
 		st.Leader = f.leader
 	}
 	for _, m := range f.members {
 		st.Members = append(st.Members, kvclient.Member{ID: m, PeerURL: f.peerURL[m]})
 	}
 	for _, m := range f.learners {
-		st.Members = append(st.Members, kvclient.Member{ID: m, PeerURL: "http://learner", Learner: true})
+		st.Members = append(st.Members, kvclient.Member{ID: m, PeerURL: f.peerURL[m], Learner: true})
 	}
 	if o := f.override[id]; o != nil {
 		o(st)
@@ -122,13 +142,13 @@ func (f *fakeKV) Status(_ context.Context, ep string) (*kvclient.Status, error) 
 }
 
 func (f *fakeKV) checkLeader(ep string) error {
-	if id := endpointID(ep); id != f.leader || !f.up[id] {
+	if id := f.endpointID(ep); id != f.leader || !f.up[id] {
 		return fmt.Errorf("node %d is not the leader", id)
 	}
 	return nil
 }
 
-func (f *fakeKV) AddMember(_ context.Context, ep string, id uint64, peerURL string) error {
+func (f *fakeKV) AddLearner(_ context.Context, ep, peerURL string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.checkLeader(ep); err != nil {
@@ -137,15 +157,31 @@ func (f *fakeKV) AddMember(_ context.Context, ep string, id uint64, peerURL stri
 	if f.failAdd != nil {
 		return f.failAdd
 	}
-	if f.isMember(id) {
-		return fmt.Errorf("member %d exists", id)
+	if n := len(f.members) + len(f.learners); peerURL != PeerURL(f.kc, int32(n)) {
+		return fmt.Errorf("bad peer url %q for member number %d", peerURL, n+1)
 	}
-	if peerURL != PeerURL(f.kc, id) {
-		return fmt.Errorf("bad peer url %q", peerURL)
+	f.lastID++
+	f.learners = append(f.learners, f.lastID)
+	f.peerURL[f.lastID] = peerURL
+	f.log.add("add %d", f.lastID)
+	return nil
+}
+
+func (f *fakeKV) Promote(_ context.Context, ep string, id uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.checkLeader(ep); err != nil {
+		return err
 	}
+	if f.failPromote != nil {
+		return f.failPromote
+	}
+	if !slices.Contains(f.learners, id) || !f.up[id] || f.applied[id] != f.commit {
+		return fmt.Errorf("learner %d is not ready", id)
+	}
+	f.learners = nil
 	f.members = append(f.members, id)
-	f.peerURL[id] = peerURL
-	f.log.add("add %d", id)
+	f.log.add("promote %d", id)
 	return nil
 }
 
@@ -158,10 +194,11 @@ func (f *fakeKV) RemoveMember(_ context.Context, ep string, id uint64) error {
 	if id == f.leader {
 		return errors.New("cannot remove the leader")
 	}
-	if !f.isMember(id) {
+	if !f.isMember(id) && !slices.Contains(f.learners, id) {
 		return fmt.Errorf("member %d not found", id)
 	}
-	f.members = slices.DeleteFunc(f.members, func(m uint64) bool { return m == id })
+	gone := func(m uint64) bool { return m == id }
+	f.members, f.learners = slices.DeleteFunc(f.members, gone), slices.DeleteFunc(f.learners, gone)
 	f.log.add("remove %d", id)
 	return nil
 }
@@ -332,12 +369,11 @@ func (h *harness) tick() {
 	n := *sts.Spec.Replicas
 	pods := h.pods()
 	for ord, p := range pods {
-		id := uint64(ord) + 1
 		if ord >= n {
 			if err := h.c.Delete(h.ctx, p); err != nil {
 				h.t.Fatal(err)
 			}
-			h.kv.set(func(f *fakeKV) { f.up[id] = false })
+			h.kv.set(func(f *fakeKV) { f.up[f.disk[ord]] = false; delete(f.disk, ord) })
 			continue
 		}
 		if h.lagOnce[ord] {
@@ -346,14 +382,13 @@ func (h *harness) tick() {
 			if err := h.c.Status().Update(h.ctx, p); err != nil {
 				h.t.Fatal(err)
 			}
-			h.kv.set(func(f *fakeKV) { f.applied[id] = f.commit })
+			h.kv.set(func(f *fakeKV) { f.applied[f.disk[ord]] = f.commit })
 		}
 	}
 	for ord := int32(0); ord < n; ord++ {
 		if _, ok := pods[ord]; ok {
 			continue
 		}
-		id := uint64(ord) + 1
 		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 			Name: PodName(h.cluster(), ord), Namespace: h.kc.Namespace,
 			Labels: map[string]string{labelName: "keel-kv", labelInstance: h.kc.Name, RevisionLabel: rev},
@@ -368,7 +403,7 @@ func (h *harness) tick() {
 		}
 		h.lagOnce[ord] = true
 		// The process starts at once but has not caught up yet.
-		h.kv.set(func(f *fakeKV) { f.up[id] = true; f.applied[id] = 0 })
+		h.kv.set(func(f *fakeKV) { f.startPod(ord) })
 	}
 	h.checkInvariant()
 }
@@ -378,10 +413,14 @@ func (h *harness) checkInvariant() {
 	pods := h.pods()
 	h.kv.mu.Lock()
 	members := slices.Clone(h.kv.members)
+	disk := maps.Clone(h.kv.disk)
 	h.kv.mu.Unlock()
 	down := 0
-	for _, id := range members {
-		p, ok := pods[int32(id)-1]
+	for ord, id := range disk {
+		if !slices.Contains(members, id) {
+			continue
+		}
+		p, ok := pods[ord]
 		if !ok || !podReady(p) {
 			down++
 		}

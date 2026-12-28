@@ -132,7 +132,7 @@ func TestCreateLargerClusterBootstrapsThreeThenAdds(t *testing.T) {
 		t.Fatalf("initial replicas = %d, want %d", got, BootstrapMembers)
 	}
 	h.converge(40)
-	if got, want := h.log.all(), []string{"add 4", "add 5"}; !slices.Equal(got, want) {
+	if got, want := h.log.all(), []string{"add 4", "promote 4", "add 5", "promote 5"}; !slices.Equal(got, want) {
 		t.Fatalf("events %v, want %v", got, want)
 	}
 	// All three bootstrap pods start together, so maxDown is not checked here.
@@ -209,8 +209,12 @@ func TestScaleUpAndDown(t *testing.T) {
 	if got := h.log.all(); len(got) != 1 || *h.sts().Spec.Replicas != 4 {
 		t.Fatalf("acted while new member not ready: %v replicas %d", got, *h.sts().Spec.Replicas)
 	}
+	// It has no vote yet, and so it is no member for the user.
+	if st := h.cluster().Status; len(st.Members) != 3 || st.ReadyReplicas != 3 || st.Phase != keelv1.PhaseScaling {
+		t.Fatalf("status with a learner %+v", st)
+	}
 	h.converge(40)
-	if got, want := h.log.all(), []string{"add 4", "add 5"}; !slices.Equal(got, want) {
+	if got, want := h.log.all(), []string{"add 4", "promote 4", "add 5", "promote 5"}; !slices.Equal(got, want) {
 		t.Fatalf("scale up events %v, want %v", got, want)
 	}
 	pdb := &policyv1.PodDisruptionBudget{}
@@ -247,6 +251,27 @@ func TestScaleUpAndDown(t *testing.T) {
 	}
 	if h.maxDown > 1 {
 		t.Fatalf("%d members down at once", h.maxDown)
+	}
+
+	// A raft id is used one time. The same pods get new ones.
+	h.log.reset()
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
+	h.converge(40)
+	if got, want := h.log.all(), []string{"add 6", "promote 6", "add 7", "promote 7"}; !slices.Equal(got, want) {
+		t.Fatalf("second scale up events %v, want %v", got, want)
+	}
+	st := h.cluster().Status
+	if st.ReadyReplicas != 5 || len(st.Members) != 5 || st.Members[4].ID != 7 || st.Members[4].PeerURL != "http://kv-4.kv-peer.ns.svc:2380" {
+		t.Fatalf("status after the second scale up %+v", st)
+	}
+	// Ids and pod numbers are different now: all steps must use the right pod.
+	h.log.reset()
+	h.kv.set(func(f *fakeKV) { f.leader = 7; f.term++ })
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Image = "keel-kv:v2" })
+	h.converge(60)
+	got := h.log.all()
+	if len(got) != 6 || !slices.Equal(got[:4], []string{"delete kv-3", "delete kv-2", "delete kv-1", "delete kv-0"}) || got[5] != "delete kv-4" {
+		t.Fatalf("upgrade events %v", got)
 	}
 }
 
@@ -418,11 +443,50 @@ func TestNoLeaderMeansNoAction(t *testing.T) {
 
 func TestLearnersDoNotCountForQuorum(t *testing.T) {
 	h := settledHarness(t, 3)
-	h.kv.set(func(f *fakeKV) { f.learners = []uint64{9} })
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
 	h.mustReconcile()
-	st := h.cluster().Status
-	if len(st.Members) != 3 || st.Phase != keelv1.PhaseRunning {
-		t.Fatalf("status with a learner %+v", st)
+	h.tick()
+	// The learner answers and one voter does not: 2 of 3.
+	h.kv.set(func(f *fakeKV) { f.up[3] = false })
+	h.mustReconcile()
+	if st := h.cluster().Status; !meta.IsStatusConditionTrue(st.Conditions, keelv1.ConditionAvailable) || st.Phase != keelv1.PhaseScaling {
+		t.Fatalf("status with 2 of 3 voters %+v", st)
+	}
+	// The learner is no help for a majority.
+	h.kv.set(func(f *fakeKV) { f.up[2] = false })
+	h.mustReconcile()
+	if st := h.cluster().Status; !meta.IsStatusConditionFalse(st.Conditions, keelv1.ConditionAvailable) {
+		t.Fatalf("status with 1 of 3 voters %+v", st)
+	}
+}
+
+// A learner that never catches up has no vote, and it can be taken back.
+func TestLearnerIsTakenBack(t *testing.T) {
+	h := settledHarness(t, 3)
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
+	h.mustReconcile()
+	h.tick()
+	h.kv.set(func(f *fakeKV) { f.up[4] = false })
+	h.mustReconcile()
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 3 })
+	h.converge(40)
+	if got := h.log.all(); !slices.Equal(got, []string{"add 4", "remove 4"}) {
+		t.Fatalf("events %v", got)
+	}
+}
+
+func TestPromoteErrorIsReturned(t *testing.T) {
+	h := settledHarness(t, 3)
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
+	h.mustReconcile()
+	h.tick()
+	h.tick()
+	h.kv.set(func(f *fakeKV) { f.failPromote = errors.New("HTTP 400: behind") })
+	if _, err := h.reconcile(); err == nil || !strings.Contains(err.Error(), "promote_member: HTTP 400") {
+		t.Fatalf("want the error from Promote, got %v", err)
+	}
+	if got := h.log.all(); !slices.Equal(got, []string{"add 4"}) {
+		t.Fatalf("events %v", got)
 	}
 }
 
@@ -431,7 +495,7 @@ func TestResumesInterruptedScaleSteps(t *testing.T) {
 	// the two steps): the next reconcile raises replicas without a second add.
 	h := settledHarness(t, 3)
 	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
-	h.kv.set(func(f *fakeKV) { f.members = append(f.members, 4); f.peerURL[4] = PeerURL(f.kc, 4) })
+	h.kv.set(func(f *fakeKV) { f.learners = []uint64{4}; f.peerURL[4] = PeerURL(f.kc, 3) })
 	h.mustReconcile()
 	if got := *h.sts().Spec.Replicas; got != 4 {
 		t.Fatalf("replicas = %d", got)
@@ -453,12 +517,33 @@ func TestResumesInterruptedScaleSteps(t *testing.T) {
 	}
 }
 
-func TestRepairsMissingMember(t *testing.T) {
+// A person removed a member by hand. Its disk can never be used again, so the
+// operator says so and does nothing.
+func TestRemovedMemberIsReported(t *testing.T) {
+	for _, members := range [][]uint64{{1, 2}, {1, 3}} {
+		h := settledHarness(t, 3)
+		h.kv.set(func(f *fakeKV) { f.members = members })
+		h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Image, kc.Spec.Replicas = "keel-kv:v2", 5 })
+		h.tick()
+		h.mustReconcile()
+		if got := h.log.all(); len(got) != 0 {
+			t.Fatalf("events %v", got)
+		}
+		st := h.cluster().Status
+		if c := meta.FindStatusCondition(st.Conditions, keelv1.ConditionAvailable); st.Phase != keelv1.PhaseDegraded || !strings.Contains(c.Message, "is not a member") {
+			t.Fatalf("status %+v", st)
+		}
+	}
+}
+
+// The cluster knows its leader by an address that belongs to no pod.
+func TestUnknownLeaderAddress(t *testing.T) {
 	h := settledHarness(t, 3)
-	h.kv.set(func(f *fakeKV) { f.members = []uint64{1, 2} })
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
+	h.kv.set(func(f *fakeKV) { f.peerURL[1] = "http://elsewhere:2380" })
 	h.mustReconcile()
-	if got := h.log.all(); !slices.Equal(got, []string{"add 3"}) {
-		t.Fatalf("events %v", got)
+	if st := h.cluster().Status; len(h.log.all()) != 0 || st.Phase != keelv1.PhaseDegraded {
+		t.Fatalf("events %v, status %+v", h.log.all(), st)
 	}
 }
 
@@ -477,25 +562,19 @@ func TestStaleLeaderClaimIsIgnored(t *testing.T) {
 	}
 }
 
-// TestRepairsMissingHighMember: with replicas equal to the spec, a pod whose
-// member is missing from raft is added back; replicas are not lowered.
-func TestRepairsMissingHighMember(t *testing.T) {
+// With replicas equal to the spec, the last pod without a member goes away with
+// its disk, and a new pod with a new raft id takes its place.
+func TestReplacesLastMember(t *testing.T) {
 	h := settledHarness(t, 5)
 	h.kv.set(func(f *fakeKV) { f.members = []uint64{1, 2, 3, 4} })
 	h.mustReconcile()
-	if got := h.log.all(); !slices.Equal(got, []string{"add 5"}) {
+	if got := *h.sts().Spec.Replicas; got != 4 {
+		t.Fatalf("replicas = %d, want 4", got)
+	}
+	h.tick()
+	h.converge(40)
+	if got := h.log.all(); !slices.Equal(got, []string{"add 6", "promote 6"}) {
 		t.Fatalf("events %v", got)
-	}
-	if got := *h.sts().Spec.Replicas; got != 5 {
-		t.Fatalf("replicas = %d, want 5", got)
-	}
-}
-
-func TestRepairErrorIsReturned(t *testing.T) {
-	h := settledHarness(t, 3)
-	h.kv.set(func(f *fakeKV) { f.members = []uint64{1, 2}; f.failAdd = errors.New("HTTP 504") })
-	if _, err := h.reconcile(); err == nil || !strings.Contains(err.Error(), "add member 3") {
-		t.Fatalf("want the AddMember error, got %v", err)
 	}
 }
 
@@ -524,7 +603,7 @@ func TestKVErrorsAreReturned(t *testing.T) {
 	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
 	before := testutil.ToFloat64(reconcileErrors.WithLabelValues("ns", "kv"))
 	h.kv.set(func(f *fakeKV) { f.failAdd = errors.New("HTTP 504: timeout") })
-	if _, err := h.reconcile(); err == nil || !strings.Contains(err.Error(), "add member 4") {
+	if _, err := h.reconcile(); err == nil || !strings.Contains(err.Error(), "add_member: HTTP 504") {
 		t.Fatalf("want error from AddMember, got %v", err)
 	}
 	if after := testutil.ToFloat64(reconcileErrors.WithLabelValues("ns", "kv")); after != before+1 {
@@ -533,12 +612,12 @@ func TestKVErrorsAreReturned(t *testing.T) {
 	if got := *h.sts().Spec.Replicas; got != 3 {
 		t.Fatalf("replicas raised after a failed add: %d", got)
 	}
-	if c := meta.FindStatusCondition(h.cluster().Status.Conditions, keelv1.ConditionProgressing); c == nil || !strings.Contains(c.Message, "add member 4") {
+	if c := meta.FindStatusCondition(h.cluster().Status.Conditions, keelv1.ConditionProgressing); c == nil || !strings.Contains(c.Message, "add_member: HTTP 504") {
 		t.Fatalf("error not in status: %+v", c)
 	}
 	h.kv.set(func(f *fakeKV) { f.failAdd = nil })
 	h.converge(40)
-	if got := h.log.all(); !slices.Equal(got, []string{"add 4", "add 5"}) {
+	if got := h.log.all(); !slices.Equal(got, []string{"add 4", "promote 4", "add 5", "promote 5"}) {
 		t.Fatalf("events after recovery %v", got)
 	}
 }
@@ -617,7 +696,7 @@ func TestHelpers(t *testing.T) {
 	if got := DNSEndpoint(kc, 2); got != "http://kv-2.kv-peer.ns.svc:8080" {
 		t.Errorf("DNSEndpoint = %q", got)
 	}
-	if got := PeerURL(kc, 1); got != "http://kv-0.kv-peer.ns.svc:2380" {
+	if got := PeerURL(kc, 0); got != "http://kv-0.kv-peer.ns.svc:2380" {
 		t.Errorf("PeerURL = %q", got)
 	}
 	r := &KVClusterReconciler{}
@@ -659,14 +738,13 @@ func TestStartScript(t *testing.T) {
 		t.Fatalf("kv-1 args\n got %q\nwant %q", got, want)
 	}
 	got = run("kv-4")
-	want = []string{"--id=5", "--client-addr=:8080", "--peer-addr=:2380", "--peers",
-		peers3 + ",4=http://kv-3.kv-peer.ns.svc:2380,5=http://kv-4.kv-peer.ns.svc:2380", "--data-dir=/data", "--join"}
+	want = []string{"--join", "--peer-url=http://kv-4.kv-peer.ns.svc:2380", "--client-addr=:8080", "--peer-addr=:2380", "--peers", peers3, "--data-dir=/data"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("kv-4 args\n got %q\nwant %q", got, want)
 	}
 	// KEEL_EXTRA_ARGS is split into separate flags at the end.
-	got = run("kv-0", "KEEL_EXTRA_ARGS=--allow-crash --snapshot-every=50")
-	want = []string{"--id=1", "--client-addr=:8080", "--peer-addr=:2380", "--peers", peers3, "--data-dir=/data", "--allow-crash", "--snapshot-every=50"}
+	got = run("kv-0", "KEEL_EXTRA_ARGS=--allow-crash --tick=50ms")
+	want = []string{"--id=1", "--client-addr=:8080", "--peer-addr=:2380", "--peers", peers3, "--data-dir=/data", "--allow-crash", "--tick=50ms"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("kv-0 args with extra\n got %q\nwant %q", got, want)
 	}
@@ -721,7 +799,7 @@ func TestTransferTarget(t *testing.T) {
 			if id == 1 {
 				st = leader
 			}
-			v := memberView{ordinal: int32(id - 1), podReady: !slices.Contains(down, id), status: st,
+			v := memberView{id: id, ordinal: int32(id - 1), podReady: !slices.Contains(down, id), status: st,
 				pod: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{RevisionLabel: revs[id]}}}}
 			obs.views = append(obs.views, v)
 			obs.members = append(obs.members, kvclient.Member{ID: id})

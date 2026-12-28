@@ -138,102 +138,146 @@ because it resends lost messages. Machine: a desktop (AMD Ryzen 5 3600),
 gremlins with 2 workers, `nice -n 19` and a 4 GB memory cap. Details and the triage of every
 survivor: [docs/mutation.md](docs/mutation.md).
 
-## keel-kv: the store
+## How it works
 
-Each member keeps the raft log in memory and on disk. The log on disk is a
-chain of frames in 16 MiB segments that are filled with zeros before their
-first use. One save is one frame: one write and one `fdatasync`, and only then
-a raft message leaves the node. `fdatasync` is enough, because the size, the
-blocks and the name of a segment are durable (`fsync` of the file and of the
-directory) before the first frame goes into it.
+```mermaid
+flowchart LR
+  C[HTTP handlers] -- "writes, reads" --> L[loop: raft and all rules]
+  L -- "entries, votes, marks" --> W[log goroutine]
+  W -- "one frame, one fdatasync" --> D[(log segments)]
+  W -- "synced" --> L
+  L -- "same entries, at the same time" --> P[one TCP stream per peer]
+  P -- "acks" --> L
+  L -- "committed entries" --> M[memory table]
+  L -- "one flush, one merge" --> J[job goroutines]
+  J --> T[(sorted table files)]
+  J -- "list of files: a mark in the log" --> L
+  L -- "view: memory tables and files" --> C
+  C -- "reads blocks" --> T
+```
+
+**One log, one tree.** The raft log is also the write-ahead log of a
+log-structured merge tree. There is no second log and no snapshot file.
+
+**A write** goes to the loop. The loop proposes all writes that wait together.
+The leader writes them to its log and sends them to the followers at the same
+time. Each member puts everything that waits into one frame with one sync. When
+a majority has the entry, the loop puts it into the memory table and answers.
+So one write costs one sync and one round trip, and many writes share both.
+
+**A read** joins the next leadership check (raft ReadIndex), which all waiting
+reads share. No clock is part of the promise. Then the handler gets a view: two
+memory tables and a list of files that never change. It reads them without the
+loop, so a slow disk read does not stop raft.
+
+**A flush** starts when the memory table has 64 MiB. A job writes it as a sorted
+file and syncs it. Then the list of all files goes into the raft log as a mark.
+When the mark is on the disk, the files count and the older log is deleted. A
+merge of files ends in the same way. One flush can run beside one merge, so a
+long merge does not stop the writes. After a crash the newest mark says which
+files count, and the member deletes all others.
+
+**A follower that is too far behind** gets the table files as they are, block
+checksums included, over its own connection.
+
+**A dead leader.** When the port of the leader refuses connections and its
+streams are closed, the other members start the pre-vote at once. This is a
+hint and no proof: a member that still hears the leader refuses. If the machine
+is dead or cut off, there is no such sign, and the election timeout of 1 to 2 s
+counts.
+
+### The log
+
+The log is a chain of frames in 16 MiB segments that are filled with zeros and
+synced before their first use. So a frame changes no metadata, and `fdatasync`
+is enough. On ext4 this is 4 times faster than a file that grows.
 
 Frame *n+1* is written only after frame *n* is synced. So a good frame *n+1*
-proves that frame *n* was on the disk. At the start this separates a write
-that a power loss cut short, which is dropped as one unit, from damage to
-confirmed data, which stops the start with an error.
+proves that frame *n* was on the disk. At the start this separates a write that
+a power loss cut short, which is dropped as one unit, from damage to confirmed
+data, which stops the start with an error.
 
-Every `--snapshot-every` applied entries the node writes a snapshot file, if
-the log is at least as large as the last snapshot. A snapshot counts only when
-the log has a mark for it. Then old segments are deleted, and nothing is
-rewritten. The in-memory log keeps half an interval for slow followers, until
-the next restart. The design is in
-[openspec/changes/archive](openspec/changes/archive), the code in
-`internal/wal` and `internal/disk`.
+### Map of the code
 
-What the tests prove: `internal/disk` has a simulated disk that drops, on a
-power loss, any subset of the sectors and file names that were not synced. The
-log is cut at every disk operation, each bit of a log is flipped, each sector
-is zeroed, and each sync fails once. Clusters of three members lose power
-together, again and again, and lose no acknowledged write. **No real power cut
-was tested.** The simulated disk is a model: a sector of 512 bytes is written
-completely or not at all, and a disk that confirms a sync tells the truth.
+| Capability | Rules | Code | Tests |
+|---|---|---|---|
+| [durable-log](openspec/specs/durable-log/spec.md) | power loss, damage, failed syncs | `internal/wal`, `internal/disk` | each bit flipped, power loss at each disk operation |
+| [storage-engine](openspec/specs/storage-engine/spec.md) | tables, merges, views, copies | `internal/lsm` | against a map after each step |
+| [replicated-store](openspec/specs/replicated-store/spec.md) | linearizable, no lost write, failover | `internal/store` | simulation, real clusters, porcupine |
+| [membership](openspec/specs/membership/spec.md) | ids, learners, one step at a time | `internal/store/member.go`, `internal/controller` | simulation, fake and real API server, kind |
+
+Read `internal/store/member.go` first. It has all rules of one member and no
+goroutine, clock or file. `node.go` connects it to the real world, and
+`sim_test.go` to a simulated one.
 
 One process at a time uses a data directory: it holds a lock (`flock`) on it
 until it ends. The new pod of a member waits until the old container is gone.
 
-A data directory of a version before 2026-12-27 (`wal.log`) is refused with an
-error. There is no migration.
+### Why it is built like this
 
-Raft runs with PreVote and CheckQuorum. A leader that loses its quorum steps
-down, and a partitioned node cannot disturb the cluster when it returns.
+[openspec/changes/archive](openspec/changes/archive) has the three designs that
+were compared, the reasons, and the faults that the simulation found in the
+first version of this design. In short:
+
+- **etcd raft library**: it does no I/O and has no threads, so a simulation
+  controls it completely.
+- **Own merge tree and not Pebble**: Pebble has its own log, so each write needs
+  a second sync or a manual tie to the raft log. A product with a team should
+  take Pebble.
+- **ReadIndex and not leader leases**: a lease saves one round trip, but then
+  the promise depends on clocks.
+- **No range splits**: one raft group. The leader takes all writes, so more
+  members do not give more throughput.
+
+## The store: keel-kv
 
 ### Flags
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--id` | | node ID, > 0 |
-| `--client-addr` | `:8080` | client API |
-| `--peer-addr` | `:2380` | raft traffic (`POST /raft/message`, protobuf) |
-| `--peers` | | all members, this node too: `1=http://kv-0.kv.ns.svc:2380,2=...` |
+| `--id` | | raft id, > 0 |
+| `--peers` | | the first members, this one too: `1=http://kv-0.kv.ns.svc:2380,2=...` |
 | `--join` | false | start as a new member of a running cluster (call `/members/add` first) |
-| `--data-dir` | `data` | log and snapshots |
-| `--snapshot-every` | 10000 | entries between snapshots |
+| `--peer-url` | | with `--join` and no `--id`: the own address, to ask the members at `--peers` for the id |
+| `--client-addr`, `--peer-addr` | `:8080`, `:2380` | client API, raft traffic |
+| `--data-dir` | `data` | log and tables |
 | `--tick`, `--election-ticks` | 100ms, 10 | election timeout is 1 to 2 s |
 | `--shutdown-timeout` | 5s | on SIGTERM a leader hands off leadership, then stops |
 | `--ready-max-lag` | 1000 | committed entries that may wait to be applied while `/readyz` says ready |
 | `--allow-crash` | false | enable `POST /admin/crash` (fault tests only) |
 
-### Client API (JSON over HTTP)
+### Client API
 
 | Request | Answer |
 |---|---|
 | `PUT /kv/{key}` `{"value":"v"}` | 200 `{"key","value"}` |
-| `GET /kv/{key}` | 200 `{"key","value"}`, 404 if missing. Linearizable (raft ReadIndex). |
+| `GET /kv/{key}` | 200 `{"key","value"}`, or 404 |
+| `DELETE /kv/{key}` | 200, also if the key does not exist |
 | `POST /kv/{key}/cas` `{"old","new"}` | 200 `{"ok":true,"value"}` or 409 `{"ok":false,"value":current}`. A missing key compares as `""`. |
-| `GET /status` | `{"id","leader","term","commit","applied","members":[{"id","peer_url"}]}` |
-| `POST /members/add` `{"id":N,"peer_url":"..."}` | adds a voter |
-| `POST /members/remove` `{"id":N}` | removes a member |
+| `GET /kv?start=a&end=b&limit=100` | keys in order from one point in time, and `next` if there are more |
+| `GET /status` | `{"id","leader","term","commit","applied","members":[{"id","peer_url","learner"}]}` |
+| `POST /members/add` `{"peer_url","learner":true}` | adds a member with the next free id, here without a vote |
+| `POST /members/promote`, `/members/remove` `{"id":N}` | gives a learner its vote, or removes a member |
 | `POST /leader/transfer` `{"to":N}` | returns when N leads |
-| `GET /healthz` | 200 while the process runs |
-| `GET /readyz` | 200 when the node knows a leader and its applied index is at most `--ready-max-lag` behind its commit index |
-| `GET /metrics` | Prometheus |
+| `GET /healthz`, `/readyz`, `/metrics` | process runs, member can serve, Prometheus |
 
-Followers forward, they do not redirect. A request can go to any node. On a
-follower, raft forwards the proposal or the read-index request to the
-leader, and the follower answers when it has applied the result. So a
-Kubernetes Service can spread clients over all pods.
+With `Content-Type: application/octet-stream` a PUT takes the raw bytes, and
+with this `Accept` header a GET returns them. In JSON, a value that is not text
+is in `bytes` (base64). A key has at most 1 KiB, a value at most 1 MiB.
 
-Errors: 503 with `"applied":false` means that the write did not happen
-(raft dropped it). 504 means a timeout, and the outcome is unknown (the write
-may still commit). 400 is a bad request.
+All keys calls are linearizable on every member. A follower forwards the request
+through raft, so a Kubernetes Service can spread clients over all pods.
 
-Metrics: `keel_kv_leader_changes_total`, `keel_kv_is_leader`, `keel_kv_term`,
-`keel_kv_commit_index`, `keel_kv_applied_index`,
-`keel_kv_proposal_duration_seconds` (histogram),
-`keel_kv_http_requests_total{route,code}`,
-`keel_kv_http_request_duration_seconds{route}` (histogram),
-`keel_kv_snapshots_total`, and Go and process metrics.
+Errors: 503 with `"applied":false` means that the write did not happen. 504 or a
+broken connection means that the outcome is unknown. 400 is a bad request.
 
 ### Fault injection
 
-These routes are on the client port and have no authentication. They are
-for tests.
+These routes are on the client port and have no authentication. They are for
+tests.
 
-- `POST /admin/partition {"drop_peers":[2,3]}` makes the node drop all raft
-  traffic to and from those peers (both directions, at this node).
-  `POST /admin/heal` clears it. To isolate node 1 from nodes 2 and 3, call
-  partition on node 1 only. The e2e test uses this because kindnet (the
-  default CNI of kind) does not enforce NetworkPolicy.
+- `POST /admin/partition {"drop_peers":[2,3]}` makes the member drop all raft
+  traffic to and from these peers. `POST /admin/heal` ends it.
 - `POST /admin/crash` exits the process at once. It exists only with
   `--allow-crash`.
 
@@ -253,8 +297,7 @@ spec:
 
 For a KVCluster `kv` the operator creates:
 
-- a StatefulSet `kv` (pods `kv-0`, `kv-1`, ...; pod `kv-<i>` is raft member
-  `<i+1>`). The keel-kv image is distroless, so an init container copies a
+- a StatefulSet `kv` (pods `kv-0`, `kv-1`, ...). The keel-kv image is distroless, so an init container copies a
   static busybox shell (`--tools-image`, default `busybox:1.37-musl`) that
   runs the start script.
 - a headless Service `kv-peer` (raft traffic, stable pod DNS names) and a
@@ -264,10 +307,12 @@ For a KVCluster `kv` the operator creates:
 The reconcile loop takes at most one disruptive step per pass, and only when
 every member is ready, follows the current leader and is caught up:
 
-- Scale up: add the next member to raft, then raise the StatefulSet
-  replicas. The new pod starts with `--join`.
-- Scale down: move leadership off the highest member if it leads, remove it
-  from raft, then lower replicas. The PVC of a removed member is deleted.
+- Scale up: add a member without a vote for the next pod, then raise the
+  StatefulSet replicas. The new pod asks the cluster for its raft id. When it
+  has caught up, it gets its vote.
+- Scale down: move leadership off the last pod if it leads, remove its member
+  from raft, then lower replicas. The PVC of a removed member is deleted. Its
+  raft id is never used again.
 - Rolling upgrade (any change of the pod template, for example the image):
   the StatefulSet uses `OnDelete`. The operator deletes outdated followers
   one at a time, waits until each is back and caught up, then transfers
@@ -362,28 +407,35 @@ Makefile pins the versions of `setup-envtest`, `controller-gen` and the
 envtest binaries. `TestEnvtest` starts a real kube-apiserver, which does not
 start on a system with no default network route.
 
-- keel-kv component tests: the simulated disk, the log and the snapshot files
-  (see above), the state machine, every HTTP handler with a fake backend,
-  readiness, the crash route, request metrics.
-- keel-kv cluster tests (3 and 5 nodes in one process on loopback): put and
-  get through every node, leader kill with no lost acknowledged writes,
-  restart and catch-up (also by a snapshot of more than 64 MiB), power loss of
-  all members at once, damaged files, graceful stop with a dead follower,
-  full-cluster restart, leader partition and heal, add and remove a member,
-  leader transfer.
-- Linearizability in one process: 6 clients do put, get and cas on 3 keys
-  while the leader is killed and restarted 4 times; porcupine checks the
-  history.
-- Operator: reconcile tests with a fake client and a fake keel-kv API
-  (scale up and down, repair of a missing member, leader-aware upgrade,
-  no action without quorum, status), the start script with a stub keel-kv,
-  and an envtest suite against a real kube-apiserver.
-- End-to-end on kind: see [docs/e2e.md](docs/e2e.md).
-- GitHub runs the unit tests and a short end-to-end test (5 pod kills, 5
-  crashes, 2 partitions) for each pull request. The long run is
+- **Simulation** (`internal/store/sim_test.go`). A complete cluster runs in one
+  goroutine: the real rules, log and tree of each member, with a simulated
+  network, clock and disk. One random seed gives the order of all events, so a
+  failure can be repeated exactly. Members lose power in the middle of a disk
+  operation, disks become full or slow, messages get lost, members come and go.
+  After each step the test compares each applied entry, each tree and each
+  answer with one reference list. `go test ./internal/store -run
+  'TestSimulation$' -sim.seeds=1000` runs more seeds, `-sim.first=N` starts at
+  another one.
+- **Planted faults** (`planted_test.go`). The test puts a known fault into the
+  code, for example "acknowledge before the sync", builds it, and fails if the
+  simulation does not find it.
+- **Parts**: each bit of the log and of a table flipped, power loss at each disk
+  operation, a failed sync at each sync, the tree against a map.
+- **Real clusters** (3 and 5 members in one process, on loopback with real
+  files): leader kill, restart, partition, power loss of all members, files for
+  a member that is far behind, graceful stop with a dead follower, no needless
+  election with a restarted port, lost packets or a slow disk. For
+  linearizability, 6 clients work on 3 keys while the leader dies 4 times, and
+  porcupine checks the history.
+- **Operator**: reconcile tests with a fake client and a fake keel-kv API, the
+  start script with a stub, and an envtest suite against a real kube-apiserver.
+- **End-to-end on kind**: [docs/e2e.md](docs/e2e.md).
+- **On GitHub**, for each pull request: the unit tests, 10,000 simulated
+  clusters with new seeds, and a short end-to-end test (5 pod kills, 5 crashes,
+  2 partitions). The long run is
   `gh workflow run e2e.yml --ref BRANCH -f kills=100 -f partitions=20`
   ([.github/workflows](.github/workflows)).
-- Mutation testing: see [docs/mutation.md](docs/mutation.md).
+- **Mutation testing**: [docs/mutation.md](docs/mutation.md).
 
 ## Faults of older versions
 
@@ -413,6 +465,9 @@ power.
 - SIGTERM on a leader with a dead follower: the leader could hand over to the
   dead one (8 of 16 tries).
 - A scale-up with a pod that never starts could not be taken back.
+- A cluster with one member could answer a read in the first moments after a
+  restart with a state that misses the last write. The raft library lets the
+  reads of a new leader wait, but not in a group of one.
 
 ## Known limits
 
@@ -428,20 +483,25 @@ power.
 - **The last frame.** If the disk loses a complete sector of the very last
   frame after it confirmed the sync, one member cannot tell this from a torn
   write and drops the frame. The other members still have it.
-- **A damaged member does not repair itself.** It refuses to start. The way
-  back is to remove the member, delete its volume and add it again.
-- **A new member votes at once.** A scale-up counts the new member in the
-  quorum before its pod is ready. If the pod never starts, set the old size
-  again: the operator then removes the member.
-- **The operator uses a raft id again.** A scale-down followed by a scale-up
-  gives the new pod the id of the removed one. A member that was away during
-  both steps still counts the vote of the new pod as that of the old one, and
-  could help to elect a leader without all confirmed writes. Make sure that all
-  members are healthy before you scale (the operator does this check too).
-- **A cluster with one member** can answer a read in the first moments after a
-  restart with a state that misses the last write. The write is not lost. The
-  raft library checks the term of the commit index only for larger groups. The
-  operator starts no cluster with less than 3 members.
+- **A damaged member does not repair itself.** It refuses to start. The way back
+  is to remove the member, delete its volume and add a new one, which gets a new
+  id. The operator does not do this.
+- **A lost volume.** A member that starts with an empty directory under its old
+  id does not know its old votes and entries, and it does not notice this. Do
+  not let it start. Remove it and add a new one.
+- **One raft group.** The leader takes all writes. More members do not give more
+  throughput.
+- **A slow disk of the leader slows all writes.** The leader applies an entry
+  only when its own log has it. It loses its place only when a sync takes
+  longer than the election timeout.
+- **Memory.** The log since the last flushes stays in memory, next to the memory
+  tables. With the default of 64 MiB for a table a member needs 0.5 to 1 GiB
+  under a load of writes. Values are not cached: the page cache of the system
+  does this.
+- **Less than etcd.** No history of old versions, no watch, no leases, no
+  transactions over several keys except compare-and-swap of one key.
+- **No migration.** The data directories of versions before this one are
+  refused.
 - **No TLS and no authentication.** Client, peer and admin traffic is plain
   HTTP. The fault-injection routes are open to anyone who can reach the
   client port. Do not expose keel-kv outside a trusted network.
@@ -449,8 +509,7 @@ power.
   messages inside the process. It does not drop client traffic or DNS, and
   it is not a network partition at the packet level.
 - **Not tested:** clusters of 7 members, disk-full and slow-disk faults on real disks,
-  clock jumps, the loss of a PVC (a member that restarts with an empty data
-  directory; it can then vote again although it lost its votes), concurrent scale and upgrade, an operator restart in the middle
+  clock jumps, concurrent scale and upgrade, an operator restart in the middle
   of a step in Kubernetes (a reconcile test resumes interrupted scale steps
   with a fake client, `TestResumesInterruptedScaleSteps`, but no e2e test
   kills the operator), and faults under more load than the small rate of the
@@ -460,5 +519,3 @@ power.
   kube-prometheus-stack does not fit in the default inotify limit of one
   host user (128 instances). The module was not tested with docker or on
   a cloud cluster.
-- **Small values.** All tests use short keys and values (up to 256 bytes).
-  Large values are not measured.

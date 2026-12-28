@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -47,6 +49,61 @@ func TestParse(t *testing.T) {
 		if _, err := parse(bad); err == nil {
 			t.Errorf("no error for %v", bad)
 		}
+	}
+}
+
+// The members are real processes here: sleep stands in for a store.
+func TestRestartAndProcFields(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := &cluster{logs: []*os.File{out}, cmds: []*exec.Cmd{newCmd("/bin/sleep", []string{"60"}, out)}}
+	if err := cl.cmds[0].Start(); err != nil {
+		t.Skip(err)
+	}
+	defer cl.stop()
+	if mb := cl.memory(); mb <= 0 || mb > 100 {
+		t.Errorf("memory of sleep = %v MB", mb)
+	}
+	old := cl.cmds[0]
+	if err := cl.restart(); err != nil {
+		t.Fatal(err)
+	}
+	if old.ProcessState == nil || old.ProcessState.Success() {
+		t.Errorf("the old process: %v", old.ProcessState)
+	}
+	if now := cl.cmds[0]; now.Process.Pid == old.Process.Pid || !slices.Equal(now.Args, old.Args) {
+		t.Errorf("the new process: %v", now)
+	}
+	if v := procField(os.Getpid(), "io", "write_bytes:"); v < 0 {
+		t.Errorf("written = %v", v)
+	}
+	if v := procField(os.Getpid(), "status", "no such field"); v != 0 {
+		t.Errorf("missing field = %v", v)
+	}
+}
+
+// dd with conv=fsync makes one sync call at its end. sleep makes none.
+func TestCountSyncs(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("needs ptrace")
+	}
+	log, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &syncCounter{}
+	cmds := []*exec.Cmd{newCmd("/bin/sh", []string{"-c", "exec sleep 0.01"}, log), newCmd("/bin/dd", []string{"if=/dev/zero", "of=" + t.TempDir() + "/f", "bs=4k", "count=2", "conv=fsync"}, log)}
+	if err := s.start(cmds); err != nil {
+		t.Skip(err)
+	}
+	for end := time.Now().Add(5 * time.Second); s.total() == 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := s.total(); got != 1 {
+		t.Errorf("%d sync calls, want 1", got)
 	}
 }
 

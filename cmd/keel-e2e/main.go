@@ -27,7 +27,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -302,7 +301,9 @@ func (d *driver) setReplicas(ctx context.Context, n int32) error {
 }
 
 func (d *driver) scale(ctx context.Context) error {
-	for _, step := range [][2]int{{3, 5}, {5, 3}} {
+	// Two rounds, because the pods of the second round come back with the same
+	// names and need new raft ids.
+	for _, step := range [][2]int{{3, 5}, {5, 3}, {3, 5}, {5, 3}} {
 		s := scaleStep{From: step[0], To: step[1]}
 		t0 := time.Now()
 		err := d.setReplicas(ctx, int32(step[1]))
@@ -319,7 +320,7 @@ func (d *driver) scale(ctx context.Context) error {
 				s.Pods = append(s.Pods, m.Pod.Name)
 			}
 			s.PVCs, err = d.countPVCs(ctx)
-			if err == nil && !slices.Equal(s.Members, e2e.Range(step[1])) {
+			if err == nil && len(s.Members) != step[1] {
 				err = fmt.Errorf("members %v after scale to %d", s.Members, step[1])
 			}
 			if err == nil && s.PVCs != step[1] {

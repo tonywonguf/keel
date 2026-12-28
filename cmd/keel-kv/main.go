@@ -7,15 +7,17 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/tonywonguf/keel/internal/disk"
-	"github.com/tonywonguf/keel/internal/kv"
+	"github.com/tonywonguf/keel/internal/store"
 )
 
 // parsePeers parses "1=http://a:2380,2=http://b:2380".
@@ -50,13 +52,13 @@ const lockWait = time.Minute
 
 func main() {
 	var (
-		id            = flag.Uint64("id", 0, "node ID (> 0)")
+		id            = flag.Uint64("id", 0, "node ID (> 0); with --join and --peer-url it can stay 0")
+		peerURL       = flag.String("peer-url", "", "peer URL of this node, to find its ID in the running cluster")
 		clientAddr    = flag.String("client-addr", ":8080", "client API listen address")
 		peerAddr      = flag.String("peer-addr", ":2380", "raft peer listen address")
 		peers         = flag.String("peers", "", "all members: 1=http://host1:2380,2=http://host2:2380 (this node too)")
 		join          = flag.Bool("join", false, "start as a new member of a running cluster (add it with /members/add first)")
-		dataDir       = flag.String("data-dir", "data", "directory for the WAL and snapshots")
-		snapshotEvery = flag.Uint64("snapshot-every", 10000, "take a snapshot and compact the log every N applied entries")
+		dataDir       = flag.String("data-dir", "data", "directory for the log and the tables")
 		tick          = flag.Duration("tick", 100*time.Millisecond, "raft tick interval")
 		electionTicks = flag.Int("election-ticks", 10, "election timeout in ticks")
 		shutdownWait  = flag.Duration("shutdown-timeout", 5*time.Second, "time to hand off leadership on SIGTERM")
@@ -89,20 +91,26 @@ func main() {
 			os.Exit(3)
 		}
 	}
-	n, err := kv.Start(kv.Config{
+	if *id == 0 && *peerURL != "" && *join {
+		urls := slices.Collect(maps.Values(pm))
+		if *id, err = store.MemberID(context.Background(), *dataDir, urls, *peerURL); err != nil {
+			logger.Fatalf("find my id: %v", err)
+		}
+		pm[*id] = *peerURL
+	}
+	n, err := store.Start(store.Config{
 		ID:             *id,
 		ClientAddr:     *clientAddr,
 		PeerAddr:       *peerAddr,
 		Peers:          pm,
 		Join:           *join,
 		DataDir:        *dataDir,
-		SnapshotEvery:  *snapshotEvery,
 		TickInterval:   *tick,
 		ElectionTick:   *electionTicks,
 		Logger:         logger,
 		ProcessMetrics: true,
 		Crash:          crash,
-		ReadyMaxLag:    *readyMaxLag,
+		MaxLag:         *readyMaxLag,
 	})
 	if err != nil {
 		logger.Fatalf("start: %v", err)

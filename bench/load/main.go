@@ -48,6 +48,7 @@ type config struct {
 	profile  string
 	basePort int
 	probe    bool
+	syncs    bool
 	report   []string
 }
 
@@ -71,10 +72,13 @@ type result struct {
 	P99      float64 `json:"p99_ms"`
 	P999     float64 `json:"p999_ms"`
 	Max      float64 `json:"max_ms"`
-	SyncMS   float64 `json:"disk_sync_p50_ms"`  // append 4 KiB + fsync, before the run
-	OwnCPU   float64 `json:"own_cpu_cores"`     // cluster and load generator
-	OtherCPU float64 `json:"other_cpu_cores"`   // everything else on the machine
-	Throttle int     `json:"throttled_periods"` // 100 ms periods in which a CPU quota stopped the cluster
+	SyncMS   float64 `json:"disk_sync_p50_ms"`      // append 4 KiB + fsync, before the run
+	OwnCPU   float64 `json:"own_cpu_cores"`         // cluster and load generator
+	OtherCPU float64 `json:"other_cpu_cores"`       // everything else on the machine
+	WriteMB  float64 `json:"disk_write_mb_per_sec"` // all members together
+	MemberMB float64 `json:"member_mb"`             // resident memory of the largest member, at the end
+	Syncs    int     `json:"syncs,omitempty"`       // calls of all members, with -count-syncs
+	Throttle int     `json:"throttled_periods"`     // 100 ms periods in which a CPU quota stopped the cluster
 	Discard  string  `json:"discarded,omitempty"`
 	FirstErr string  `json:"first_error,omitempty"`
 }
@@ -129,7 +133,7 @@ func parse(argv []string) (config, error) {
 	fs.StringVar(&c.label, "label", "", "name of this build in the results (default: the system)")
 	fs.IntVar(&c.nodes, "nodes", 3, "cluster size")
 	fs.StringVar(&clients, "clients", "1,16,64,256", "numbers of clients")
-	fs.StringVar(&ops, "ops", "put,get", "operations: put, get, or with a fixed rate per second: put@1000")
+	fs.StringVar(&ops, "ops", "put,get", "operations: put, get, or with a fixed rate per second: put@1000; restart kills all members and measures until they serve again")
 	fs.IntVar(&c.runs, "runs", 1, "runs, each with a fresh cluster")
 	fs.DurationVar(&c.warmup, "warmup", 3*time.Second, "time before each point that is not counted")
 	fs.DurationVar(&c.duration, "duration", 10*time.Second, "measured time of each point")
@@ -141,6 +145,7 @@ func parse(argv []string) (config, error) {
 	fs.StringVar(&c.profile, "profile", "", "keel only: write a CPU profile of each member for each point into this directory")
 	fs.IntVar(&c.basePort, "base-port", 21000, "first TCP port of the cluster")
 	fs.BoolVar(&c.probe, "probe", false, "only measure the sync latency of the disk under -data, for several ways to write")
+	fs.BoolVar(&c.syncs, "count-syncs", false, "count the sync calls of all members with ptrace; only the count is useful then")
 	rep := fs.Bool("report", false, "only print tables of the medians in the result files that follow the flags")
 	if err := fs.Parse(argv); err != nil {
 		return c, err
@@ -173,7 +178,7 @@ func parse(argv []string) (config, error) {
 	}
 	for s := range strings.SplitSeq(ops, ",") {
 		s = strings.TrimSpace(s)
-		if _, _, err := parseOp(s); err != nil {
+		if _, _, err := parseOp(s); err != nil && s != "restart" {
 			return c, err
 		}
 		c.ops = append(c.ops, s)
@@ -214,11 +219,19 @@ func oneRun(ctx context.Context, c config, n int) error {
 	for _, op := range c.ops {
 		for _, clients := range c.clients {
 			for try := 1; ; try++ {
-				r, err := cl.measure(ctx, c, op, clients)
+				var r result
+				if op == "restart" {
+					r, err = cl.measureRestart(ctx, c)
+				} else {
+					r, err = cl.measure(ctx, c, op, clients)
+				}
 				if err != nil {
 					return fmt.Errorf("%s with %d clients: %w", op, clients, err)
 				}
-				r.Run, r.SyncMS, r.Discard = n, sync, r.noise()
+				r.Run, r.SyncMS = n, sync
+				if !c.syncs { // noise does not change the count
+					r.Discard = r.noise()
+				}
 				if err := emit(c.out, r); err != nil {
 					return err
 				}

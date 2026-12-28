@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/tonywonguf/keel/internal/history"
-	"github.com/tonywonguf/keel/internal/kv"
+	"github.com/tonywonguf/keel/internal/store"
 )
 
-// KV is the client API that the workload uses. kv.Client implements it.
+// KV is the client API that the workload uses. store.Client implements it.
 type KV interface {
 	Get(ctx context.Context, key string) (string, error)
 	Put(ctx context.Context, key, value string) error
@@ -71,7 +71,7 @@ func (w *Workload) client(ctx context.Context, ci int) {
 		case p < 4:
 			in.Op = "get"
 			out.Value, err = w.Client.Get(rctx, key)
-			if errors.Is(err, kv.ErrNotFound) {
+			if errors.Is(err, store.ErrNotFound) {
 				out.Value, err = "", nil
 			}
 			if err == nil {
@@ -141,7 +141,7 @@ const (
 
 // Classify maps the error of an operation to its outcome.
 func Classify(op string, err error) Outcome {
-	var se *kv.StatusError
+	var se *store.StatusError
 	switch {
 	case err == nil:
 		return OutcomeOK

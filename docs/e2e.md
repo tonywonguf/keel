@@ -45,17 +45,19 @@ and the fault injector. It runs these phases in order:
 1. **basic**: wait until the KVCluster is Running with 3 ready members; 20
    puts and reads and one compare-and-swap through the Service.
 2. **scale**: set `spec.replicas` to 5 and wait until 5 members are healthy,
-   the leader reports members 1 to 5 and 5 PVCs exist; then back to 3
-   (members 1 to 3, 3 PVCs). The time is from the patch until the members and
-   the KVCluster status are right. Removed pods may still be terminating.
+   the members of the leader are exactly the 5 pods, all with a vote, and 5
+   PVCs exist; then back to 3. Then the same a second time: the pods come back
+   with the same names and need new raft ids. The time is from the patch until
+   the members and the KVCluster status are right. Removed pods may still be
+   terminating.
 3. **kills**: force-delete the leader pod (`gracePeriodSeconds: 0`, the same
    request as `kubectl delete pod --grace-period=0 --force`). Note: the
    kubelet still stops the container with SIGTERM first, and keel-kv hands
    off leadership on SIGTERM. So this phase mostly measures a graceful
    hand-off, not a crash.
 4. **crashes**: call `POST /admin/crash` on the leader. keel-kv exits at once
-   (`os.Exit`), with no hand-off, like a SIGKILL. The followers must detect
-   the loss with the election timeout. After the measurement the driver
+   (`os.Exit`), with no hand-off, like a SIGKILL. The machine still answers
+   and refuses connections, and that is the sign for the followers. After the measurement the driver
    force-deletes the crashed pod, so that the next round does not wait for a
    CrashLoopBackOff delay.
 5. **partitions**: call `POST /admin/partition` on the leader with all other

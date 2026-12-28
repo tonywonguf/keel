@@ -35,8 +35,14 @@ type Member struct {
 	Status  *kvclient.Status
 }
 
-// ID is the raft id of the member.
-func (m Member) ID() uint64 { return uint64(m.Ordinal) + 1 }
+// ID is the raft id that the pod reports, or 0 if it did not answer. A pod name
+// gets a new raft id each time the cluster grows again.
+func (m Member) ID() uint64 {
+	if m.Status == nil {
+		return 0
+	}
+	return m.Status.ID
+}
 
 // URL is the client API base URL of the member's pod IP.
 func (m Member) URL() string {
@@ -134,7 +140,7 @@ func Leader(ms []Member) (Member, bool) {
 	var best Member
 	found := false
 	for _, m := range ms {
-		if m.Status == nil || m.Status.Leader != m.Status.ID || m.Status.ID != m.ID() {
+		if m.Status == nil || m.Status.Leader != m.Status.ID {
 			continue
 		}
 		if !found || m.Status.Term > best.Status.Term {
@@ -145,8 +151,9 @@ func Leader(ms []Member) (Member, bool) {
 }
 
 // Healthy reports whether n members exist, every pod is ready, every member
-// names the same leader in the same term, and the leader reports exactly the
-// member ids 1..n. It returns a reason when it is not healthy.
+// names the same leader in the same term, and the members of the leader are
+// exactly these pods, all with a vote. It returns a reason when it is not
+// healthy.
 func Healthy(ms []Member, n int) (bool, string) {
 	if len(ms) != n {
 		return false, fmt.Sprintf("%d pods, want %d", len(ms), n)
@@ -167,8 +174,15 @@ func Healthy(ms []Member, n int) (bool, string) {
 				m.Pod.Name, m.Status.Leader, m.Status.Term, lead.ID(), lead.Status.Term)
 		}
 	}
-	if got := MemberIDs(lead.Status); !slices.Equal(got, Range(n)) {
-		return false, fmt.Sprintf("leader reports members %v, want %v", got, Range(n))
+	for _, m := range ms {
+		if !slices.ContainsFunc(lead.Status.Members, func(x kvclient.Member) bool {
+			return x.ID == m.ID() && !x.Learner && strings.HasPrefix(x.PeerURL, "http://"+m.Pod.Name+".")
+		}) {
+			return false, fmt.Sprintf("pod %s with id %d is not in the members %v", m.Pod.Name, m.ID(), lead.Status.Members)
+		}
+	}
+	if got := len(lead.Status.Members); got != n {
+		return false, fmt.Sprintf("leader reports %d members, want %d", got, n)
 	}
 	return true, ""
 }
@@ -183,15 +197,6 @@ func MemberIDs(st *kvclient.Status) []uint64 {
 	}
 	slices.Sort(ids)
 	return ids
-}
-
-// Range returns 1..n.
-func Range(n int) []uint64 {
-	out := make([]uint64, n)
-	for i := range out {
-		out[i] = uint64(i + 1)
-	}
-	return out
 }
 
 // PodReady reports whether the pod has condition Ready=True.
@@ -241,8 +246,9 @@ func (c *Cluster) WaitLeader(ctx context.Context, ms []Member, not, minTerm uint
 			if m.ID() == not || m.Pod.Status.PodIP == "" {
 				continue
 			}
-			m.Status, _ = c.Status(ctx, m.URL())
-			polled = append(polled, m)
+			if m.Status, _ = c.Status(ctx, m.URL()); m.ID() != not {
+				polled = append(polled, m)
+			}
 		}
 		if l, ok := Leader(polled); ok && l.Status.Term > minTerm {
 			return l.ID(), nil
