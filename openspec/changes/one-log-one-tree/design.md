@@ -72,6 +72,8 @@ Each of these was a fault in a first version of this design.
 5. **A leader that is full takes no new writes**: no room in the log, or merges that are too far behind.
 6. **The only member of a cluster waits with its reads** until it has applied an entry of its new term. The commit index on its disk can be older than the last confirmed write. Raft lets the reads of a new leader wait, but not in a group of one. A test with two real processes found it by chance, then the simulation got clusters of one member.
 
+**What the simulation cannot see.** It runs all members in one goroutine, so it cannot find a fault between goroutines. The memory table had two of them. A new node was linked at its top level first, and a read took the next node again after its last comparison. In both cases a read that ran at the same time as a write could answer "no such key" for a key that was there. The race detector is silent, because all pointers are atomic. The history check of a long Kubernetes run found it, in about 170,000 reads. The rule now is: link from the lowest level up, and return the node that was compared. A test with a real reader and a real writer finds each fault in 30 of 30 runs.
+
 ### 6. The hint of a dead leader
 
 A follower gets the hint when the port of the leader refuses a connection and the leader has no open stream to the follower. It then forgets the leader and starts the pre-vote, the first follower at once and each other one a tick later. The pre-vote and the quorum check stay. So a wrong hint of one member changes nothing: the others still hear the leader and refuse. A machine that is dead or cut off sends no refusal, and then the election timeout counts as before.
