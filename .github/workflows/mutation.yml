@@ -1,0 +1,52 @@
+# Mutation test of one package, started by hand:
+#   gh workflow run mutation.yml --ref BRANCH -f package=./internal/wal
+# The tool changes one operator or condition at a time and runs the tests.
+# docs/mutation.md explains the survivors.
+name: mutation
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Go package, for example ./internal/wal
+        required: true
+      diff:
+        description: only the lines that changed since this commit (empty = all lines)
+        default: ""
+      exclude:
+        description: files to leave out (regular expression)
+        default: "_test\\.go$"
+      goflags:
+        description: more flags for go test, for example -skip=TestEnvtest
+        default: ""
+permissions:
+  contents: read
+jobs:
+  mutation:
+    name: mutation ${{ inputs.package }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PACKAGE: ${{ inputs.package }}
+      DIFF: ${{ inputs.diff }}
+      EXCLUDE: ${{ inputs.exclude }}
+      TESTFLAGS: ${{ inputs.goflags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2
+      - name: Mutation run
+        # The tests write many files, so the test folders are in memory.
+        run: |
+          mkdir -p out /dev/shm/t
+          export TMPDIR=/dev/shm/t GOTMPDIR="$RUNNER_TEMP" CGO_ENABLED=0
+          GOFLAGS="$TESTFLAGS" gremlins unleash --workers 2 --test-cpu 2 --test-selection \
+            ${DIFF:+--diff "$DIFF"} -E '_test\.go$' -E "$EXCLUDE" -o out/mutation.json "$PACKAGE" | tee out/mutation.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation
+          path: out

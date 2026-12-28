@@ -2,9 +2,12 @@
 # live cluster, 0 lost acknowledged writes, linearizable history.
 #   pull request:  5 kills, 5 crashes, 2 partitions
 #   by hand:       gh workflow run e2e.yml --ref BRANCH -f kills=100 -f partitions=20
+#   push to a branch full-e2e/NAME: the same as by hand
 name: e2e
 on:
   pull_request:
+  push:
+    branches: ["full-e2e/**"]
   workflow_dispatch:
     inputs:
       kills:
@@ -21,8 +24,8 @@ jobs:
     timeout-minutes: 180
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
-      KILLS: ${{ inputs.kills || '5' }}
-      PARTITIONS: ${{ inputs.partitions || '2' }}
+      KILLS: ${{ inputs.kills || (github.event_name == 'pull_request' && '5' || '100') }}
+      PARTITIONS: ${{ inputs.partitions || (github.event_name == 'pull_request' && '2' || '20') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
