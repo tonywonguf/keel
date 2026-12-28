@@ -38,6 +38,11 @@ var planted = []struct {
 		"m.checked[0].index <= m.applied", "true"}},
 	{"a write in raft is reported as refused", "member.go", []string{
 		"m.sent = m.expire(m.sent, ErrTimeout)", "m.sent = m.expire(m.sent, ErrDropped)"}},
+	{"a late write is taken in another term", "member.go", []string{
+		"st.GetTerm() != msg.GetLogTerm()", "false"}},
+	{"a write that is in files from the leader is sent again", "member.go", []string{
+		"		m.sent = nil\n		clear(m.byID)\n", "",
+		"		for _, r := range m.sent { // nobody", "		for _, r := range m.sent[:0] { // nobody"}},
 	{"the mark has the applied index, not the flushed one", "member.go", []string{
 		"		man = *m.frozen\n", "		man = *m.frozen\n		man.Index, man.Term = m.applied, m.appliedTerm\n"}},
 	{"a merge ends after a state from the leader", "member.go", []string{
@@ -56,7 +61,6 @@ var planted = []struct {
 	{"a copy turns the age of the tables around", "../lsm/tree.go", []string{
 		"x.Num = last - uint64(i)", "x.Num = last - uint64(len(tables)-1-i)"}},
 	{"tables are not synced", "../lsm/table.go", []string{
-		"	return w.f.Sync()\n", "	return nil\n",
 		"w.f.Sync(), w.f.Close()", "w.f.Close()"}},
 	{"names of tables are not synced", "../lsm/tree.go", []string{
 		"		err = j.t.fs.SyncDir()\n", ""}},

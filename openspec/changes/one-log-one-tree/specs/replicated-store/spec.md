@@ -34,6 +34,10 @@ When the store cannot know if a write happened, it SHALL answer with an error th
 - **WHEN** the leader stops after it sent an entry and before the client has an answer
 - **THEN** the client gets a connection error or a timeout, and never a refusal
 
+#### Scenario: Write at a follower while the leader dies
+- **WHEN** a member sent a write to a leader that died, and the write is not in the log of the new leader
+- **THEN** the member proposes it again in the new term, it happens one time, and the client gets its answer without a timeout
+
 #### Scenario: Too much work
 - **WHEN** the log has no room or the merges are too far behind
 - **THEN** the store refuses the write with status 503, and the write never happens

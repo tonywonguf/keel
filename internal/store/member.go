@@ -145,6 +145,7 @@ type request struct {
 	change  *pb.ConfChange // of the members
 	url     string         // of a new member
 	id      uint64
+	term    uint64 // a write was sent to the leader of this term
 	index   uint64 // a read gets the state after this entry
 	expires int    // tick
 	over    bool
@@ -285,14 +286,15 @@ func (m *member) tick() {
 }
 
 func (m *member) expire(list []*request, err error) []*request {
-	for len(list) > 0 && (list[0].over || list[0].expires <= m.now) {
-		if !list[0].over {
-			list[0].answer(result{err: err})
+	return slices.DeleteFunc(list, func(r *request) bool {
+		if !r.over && r.expires <= m.now {
+			r.answer(result{err: err})
 		}
-		delete(m.byID, list[0].id)
-		list = list[1:]
-	}
-	return list
+		if r.over {
+			delete(m.byID, r.id)
+		}
+		return r.over
+	})
 }
 
 // do starts a client request. r.done gets the answer, always.
@@ -300,16 +302,26 @@ func (m *member) do(r *request) {
 	r.expires = m.now + m.cfg.requestTicks()
 	if r.op == opRead {
 		m.reads = append(m.reads, r)
-	} else {
-		m.waiting = append(m.waiting, r)
+		return
 	}
+	m.ids++
+	r.id = m.ids
+	if r.op != opChange {
+		setID(r.data, r.id)
+	}
+	m.waiting = append(m.waiting, r)
 }
 
 // step takes a message from another member. An error means that raft has no use
 // for it.
 func (m *member) step(msg *pb.Message) {
-	if msg.GetType() == pb.MsgProp && m.full() {
-		return // the client of the other member gets a timeout
+	if msg.GetType() == pb.MsgProp {
+		// Only the leader of the term in which the write was sent can take it.
+		// See again.
+		st := m.raw.BasicStatus()
+		if m.full() || st.RaftState != raft.StateLeader || st.GetTerm() != msg.GetLogTerm() {
+			return
+		}
 	}
 	if msg.GetType() == pb.MsgReadIndex && m.newAlone() {
 		return // the other member asks again
@@ -469,6 +481,13 @@ func (m *member) finish(s *save) {
 		m.fail(m.storage.ApplySnapshot(s.man.snapshot()))
 		m.tree.Replace(s.copy)
 		m.load(s.man)
+		for _, r := range m.sent { // nobody knows if it is in the files
+			if !r.over {
+				r.answer(result{err: ErrTimeout})
+			}
+		}
+		m.sent = nil
+		clear(m.byID)
 		for _, j := range m.ended {
 			m.tree.Drop(j)
 		}
@@ -543,6 +562,9 @@ func (m *member) deliver(msgs []*pb.Message) {
 func (m *member) send(msg *pb.Message) {
 	files := msg.GetType() == pb.MsgSnap
 	preVote := msg.GetType() == pb.MsgPreVote || msg.GetType() == pb.MsgPreVoteResp // has a term that did not start
+	if msg.GetType() == pb.MsgProp {
+		msg.LogTerm = new(m.hard.GetTerm()) // raft does not use it here
+	}
 	switch {
 	case msg.GetTerm() > m.term && !preVote:
 		// A member says nothing in a term that its disk does not have. Raft
@@ -579,11 +601,9 @@ func (m *member) stuck() bool { return m.inLog > 0 && m.now-m.progress > m.cfg.E
 func (m *member) propose() {
 	for len(m.waiting) > 0 && m.lead != raft.None && !m.full() {
 		var ents []*pb.Entry
-		n, size := 0, 0
+		n, size, term := 0, 0, m.raw.BasicStatus().GetTerm()
 		for ; n < len(m.waiting) && size < maxBatch; n++ {
 			r := m.waiting[n]
-			m.ids++
-			r.id = m.ids
 			e := &pb.Entry{Type: pb.EntryNormal.Enum(), Data: r.data}
 			if r.op == opChange {
 				b, _ := json.Marshal(change{ID: r.id, URL: r.url})
@@ -591,8 +611,6 @@ func (m *member) propose() {
 				b, err := proto.Marshal(r.change)
 				m.fail(err)
 				e = &pb.Entry{Type: pb.EntryConfChange.Enum(), Data: b}
-			} else {
-				setID(r.data, r.id)
 			}
 			size += len(e.Data)
 			ents = append(ents, e)
@@ -601,12 +619,26 @@ func (m *member) propose() {
 			return // raft did not take them, for example during a hand-over
 		}
 		for _, r := range m.waiting[:n] {
-			m.byID[r.id] = r
-			r.data = nil
+			m.byID[r.id], r.term = r, term
 		}
 		m.sent = append(m.sent, m.waiting[:n]...)
 		m.waiting = m.waiting[n:]
 	}
+}
+
+// again proposes writes a second time when the first entry of a new term is
+// applied. A write that was sent in an older term can only be in an entry of
+// that term, all of these come before, and it was not in one. So it can never
+// happen, and the client does not have to know that a leader died.
+func (m *member) again(term uint64) {
+	var old []*request
+	m.sent = slices.DeleteFunc(m.sent, func(r *request) bool {
+		if !r.over && r.term < term {
+			old = append(old, r)
+		}
+		return r.over || r.term < term
+	})
+	m.waiting = append(old, m.waiting...)
 }
 
 // newAlone is true for the leader of a group of one until it has applied an
@@ -666,6 +698,9 @@ func (m *member) apply(ents []*pb.Entry) {
 		if m.err != nil {
 			return
 		}
+		if e.GetTerm() > m.appliedTerm {
+			m.again(e.GetTerm())
+		}
 		switch e.GetType() {
 		case pb.EntryNormal:
 			if len(e.GetData()) > 0 { // a new leader appends an empty entry
@@ -717,9 +752,6 @@ func (m *member) notify(id uint64, res result) {
 		r.answer(res)
 	}
 	delete(m.byID, id)
-	for len(m.sent) > 0 && m.sent[0].over {
-		m.sent = m.sent[1:]
-	}
 }
 
 // changeMembers does a change of the members, if it is a legal one. All members

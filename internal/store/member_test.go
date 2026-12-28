@@ -288,6 +288,111 @@ func TestHintWithoutAMajorityIsTriedAgain(t *testing.T) {
 	}
 }
 
+// A write that was with a dead leader is not lost for its client. The entries of
+// the next term show that it never happened, so the member proposes it again.
+func TestWriteIsProposedAgainInTheNextTerm(t *testing.T) {
+	g := newGroup(t, 3, lsm.Options{})
+	old := g.leader()
+	var others []*member
+	for id, m := range g.ms {
+		m.cfg.RequestTimeout = 100 // ticks
+		if id != old.id {
+			others = append(others, m)
+		}
+	}
+	// The leader is cut off, but it lives. It and a follower take a write.
+	g.down[old.id] = true
+	first := g.write(others[0], "a")
+	second := &result{}
+	old.do(&request{op: opPut, data: command{op: opPut, key: "b"}.encode(), done: func(r result) { *second = r }})
+	out := old.testStep(t, nil)
+	old.saved(out.saves, false, nil)
+	old.testStep(t, nil)
+	if first.ok || second.ok {
+		t.Fatal("a write ended without a majority")
+	}
+	for _, m := range others {
+		m.leaderDied(old.id)
+	}
+	g.run()
+	g.tick(3)
+	if !first.ok || first.err != nil {
+		t.Errorf("the write of the follower: %+v", first)
+	}
+	g.down[old.id] = false
+	g.tick(3)
+	if old.leads || !second.ok || second.err != nil {
+		t.Errorf("the write of the old leader: %+v", second)
+	}
+	for id, m := range g.ms {
+		if b, ok, err := m.tree.Get("b"); !ok || err != nil {
+			t.Errorf("member %d has %q, %v, %v", id, b, ok, err)
+		}
+		if len(m.byID) > 0 {
+			t.Errorf("member %d still waits for %d writes", id, len(m.byID))
+		}
+	}
+}
+
+// The message with a write can come late. In a later term the sender can have
+// proposed the write again already, so nobody may take the old message.
+func TestLateProposalIsNotTaken(t *testing.T) {
+	g := newGroup(t, 3, lsm.Options{})
+	lead := g.leader()
+	from := g.ms[lead.id%3+1]
+	res := &result{}
+	from.do(&request{op: opPut, data: command{op: opPut, key: "a"}.encode(), done: func(r result) { *res = r }})
+	var late []*pb.Message
+	for _, msg := range from.testStep(t, nil).msgs {
+		if msg.GetType() == pb.MsgProp {
+			late = append(late, msg)
+		}
+	}
+	if len(late) != 1 || late[0].GetLogTerm() != lead.hard.GetTerm() {
+		t.Fatalf("messages %v", late)
+	}
+	last := func() uint64 { i, _ := lead.storage.LastIndex(); return i }
+	before := last()
+	for _, wrong := range []uint64{0, lead.hard.GetTerm() - 1, lead.hard.GetTerm() + 1} {
+		msg := proto.Clone(late[0]).(*pb.Message)
+		msg.LogTerm = new(wrong)
+		lead.step(msg)
+		if g.run(); last() != before {
+			t.Errorf("the leader took a write of term %d in term %d", wrong, lead.hard.GetTerm())
+		}
+	}
+	other := g.ms[from.id%3+1]
+	other.step(proto.Clone(late[0]).(*pb.Message))
+	if g.run(); last() != before {
+		t.Error("a follower passed the write on")
+	}
+	lead.step(late[0])
+	if g.run(); last() != before+1 || !res.ok {
+		t.Errorf("the write in its own term: %+v, last entry %d, before %d", res, last(), before)
+	}
+}
+
+// Files from the leader do not say which writes are in them.
+func TestFilesFromTheLeaderEndWrites(t *testing.T) {
+	g := newGroup(t, 1, lsm.Options{})
+	m := g.leader()
+	var got []error
+	for _, term := range []uint64{1, 2} {
+		r := &request{op: opPut, id: term, term: term, done: func(r result) { got = append(got, r.err) }}
+		m.sent, m.byID[term] = append(m.sent, r), r
+	}
+	waits := &request{op: opPut, done: func(result) { t.Error("raft never had this write") }}
+	m.waiting = append(m.waiting, waits)
+	man := *m.man
+	m.finish(&save{man: &man, copy: &lsm.Copy{}})
+	if len(got) != 2 || !errors.Is(got[0], ErrTimeout) || !errors.Is(got[1], ErrTimeout) {
+		t.Errorf("answers %v, want two times that the outcome is unknown", got)
+	}
+	if len(m.sent)+len(m.byID) > 0 || len(m.waiting) != 1 {
+		t.Errorf("%d sent, %d by id, %d waiting", len(m.sent), len(m.byID), len(m.waiting))
+	}
+}
+
 // A leader without room in its log takes no writes. They wait, and the writes
 // of other members are dropped.
 func TestFullLeaderTakesNoWrites(t *testing.T) {
