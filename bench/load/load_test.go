@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -406,5 +407,58 @@ func TestFixedRateCountsTheWait(t *testing.T) {
 	}
 	if r.P90 < 50 || r.Max < 140 {
 		t.Errorf("p90 = %v ms, max = %v ms: the stall of 150 ms is hidden", r.P90, r.Max)
+	}
+}
+
+// The tracer writes one line for each member, and saves the goroutines when no
+// write is committed for 3 seconds while clients write.
+func TestTracer(t *testing.T) {
+	commit := 7
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			fmt.Fprintf(w, "# HELP x\nkeel_kv_commit_index %d\nkeel_kv_merge_debt 2.5\nother 1\n", commit)
+		} else {
+			fmt.Fprint(w, "goroutine 1")
+		}
+	}))
+	defer srv.Close()
+	cmd := newCmd("/bin/sleep", []string{"60"}, nil)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	var out bytes.Buffer
+	tr := &tracer{
+		cl:     &cluster{urls: []string{srv.URL}, pprof: []string{srv.URL}, cmds: []*exec.Cmd{cmd}},
+		prefix: filepath.Join(t.TempDir(), "x"), out: json.NewEncoder(&out),
+	}
+	stall := tr.prefix + "-stall1-m1.txt"
+	saved := func() bool { _, err := os.Stat(stall); return err == nil }
+	for range 5 { // nobody writes
+		tr.sample()
+	}
+	tr.writing.Store(true)
+	for range 5 { // writes go on
+		commit++
+		tr.sample()
+	}
+	tr.sample()
+	tr.sample()
+	if saved() {
+		t.Fatal("goroutines saved without a pause of 3 seconds")
+	}
+	tr.sample()
+	if !saved() {
+		t.Fatal("no goroutines after a pause of 3 seconds")
+	}
+	var row map[string]any
+	if err := json.NewDecoder(&out).Decode(&row); err != nil {
+		t.Fatal(err)
+	}
+	if row["commit"] != 7.0 || row["debt"] != 2.5 || row["m"] != 1.0 || row["rss"] == 0.0 {
+		t.Errorf("row %v", row)
+	}
+	if got := pressure("some avg10=0.00 total=5\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1500000\n"); got != 1.5 {
+		t.Errorf("pressure %v", got)
 	}
 }

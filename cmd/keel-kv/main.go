@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -76,6 +78,7 @@ func main() {
 		shutdownWait  = flag.Duration("shutdown-timeout", 5*time.Second, "time to hand off leadership on SIGTERM")
 		readyMaxLag   = flag.Uint64("ready-max-lag", 1000, "committed entries that may wait to be applied while /readyz says ready")
 		allowCrash    = flag.Bool("allow-crash", false, "enable POST /admin/crash, which exits the process at once (fault tests only)")
+		pprofAddr     = flag.String("pprof-addr", "", "address for the profiles of net/http/pprof (default: off)")
 	)
 	flag.Parse()
 	logger := log.New(os.Stderr, "keel-kv ", log.LstdFlags|log.Lmicroseconds)
@@ -87,6 +90,9 @@ func main() {
 		logger.Printf("node %d: memory limit %d MiB, of it 90 percent for the heap", *id, limit>>20)
 	}
 
+	if *pprofAddr != "" {
+		go func() { logger.Printf("pprof: %v", http.ListenAndServe(*pprofAddr, nil)) }()
+	}
 	pm, err := parsePeers(*peers)
 	if err != nil {
 		logger.Fatalf("%v", err)

@@ -102,6 +102,10 @@ func (cl *cluster) measure(ctx context.Context, c config, op string, n int) (res
 	}
 	defer p.close()
 
+	if cl.trace != nil && op == "put" {
+		cl.trace.writing.Store(true)
+		defer cl.trace.writing.Store(false)
+	}
 	begin := time.Now()
 	start := begin.Add(c.warmup)
 	end := start.Add(c.duration)

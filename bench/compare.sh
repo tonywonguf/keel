@@ -50,7 +50,7 @@ for pair in "$@"; do
     large)
       b=$(limited "$bin")
       member "$name" "$b" -keys "${KEYS:-4000000}" -value 1024 -warmup 5s -duration 20s \
-        -clients 64 -ops "$(printf 'get,put,restart,%.0s' 1 2 3 4 5 | sed 's/,$//')" -out "$OUT/large.jsonl"
+        -trace "$OUT/large-$name-trace" -clients 64 -ops "$(printf 'get,put,restart,%.0s' 1 2 3 4 5 | sed 's/,$//')" -out "$OUT/large.jsonl"
       rm "$b" ;;
     steady)
       member "$name" "$bin" -keys "${KEYS:-1000000}" -value 1024 -warmup 10s -duration "${SECONDS_LONG:-300}s" \

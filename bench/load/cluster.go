@@ -18,11 +18,13 @@ import (
 // cluster is a set of member processes on loopback.
 type cluster struct {
 	system  string
-	urls    []string // client URL of each member
-	pprof   []string // pprof URL of each member, if it has one
+	urls    []string   // client URL of each member
+	pprof   []string   // pprof URL of each member, if it has one
+	mu      sync.Mutex // for cmds, which a restart replaces
 	cmds    []*exec.Cmd
 	logs    []*os.File
 	stopped sync.Once
+	trace   *tracer      // if set
 	syncs   *syncCounter // counts the sync calls, if set
 }
 
@@ -44,12 +46,21 @@ func (cl *cluster) restart() error {
 		_ = cmd.Wait()
 	}
 	for i, old := range cl.cmds {
-		cl.cmds[i] = newCmd(old.Path, old.Args[1:], cl.logs[i])
-		if err := cl.cmds[i].Start(); err != nil {
+		cmd := newCmd(old.Path, old.Args[1:], cl.logs[i])
+		if err := cmd.Start(); err != nil {
 			return err
 		}
+		cl.mu.Lock()
+		cl.cmds[i] = cmd
+		cl.mu.Unlock()
 	}
 	return nil
+}
+
+func (cl *cluster) pid(i int) int {
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	return cl.cmds[i].Process.Pid
 }
 
 func startCluster(c config, dir string) (*cluster, error) {
@@ -83,7 +94,7 @@ func startCluster(c config, dir string) (*cluster, error) {
 				"--id", fmt.Sprint(i + 1), "--data-dir", data,
 				"--client-addr", client, "--peer-addr", peer, "--peers", strings.Join(peers, ","),
 			}
-			if c.profile != "" {
+			if c.profile != "" || c.trace != "" {
 				addr := fmt.Sprintf("127.0.0.1:%d", port(i, 2))
 				args = append(args, "--pprof-addr", addr)
 				cl.pprof = append(cl.pprof, "http://"+addr)

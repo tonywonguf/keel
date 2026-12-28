@@ -413,7 +413,11 @@ func TestFullLeaderTakesNoWrites(t *testing.T) {
 	}
 	lead.saved(nil, true, nil)
 	last, _ := lead.storage.LastIndex()
+	for _, m := range g.ms {
+		m.cfg.RequestTimeout = 5 // ticks
+	}
 	own, other := g.write(lead, "b"), g.write(follower, "c")
+	g.tick(4)
 	if now, _ := lead.storage.LastIndex(); now != last || own.ok || own.err != nil || other.ok || other.err != nil {
 		t.Fatalf("last entry %d, then %d; answers %+v and %+v", last, now, own, other)
 	}

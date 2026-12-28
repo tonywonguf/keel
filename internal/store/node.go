@@ -12,6 +12,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -261,10 +262,10 @@ func (n *Node) do(out outputs) {
 	for _, t := range out.files {
 		n.background.Go(func() {
 			defer t.view.Release()
+			start := time.Now()
+			n.cfg.Logger.Printf("store: node %d: node %d is too far behind and gets all %d tables", n.cfg.ID, t.msg.GetTo(), len(t.view.Tables()))
 			err := n.links.sendFiles(t.msg, t.view.Files())
-			if err != nil {
-				n.cfg.Logger.Printf("store: node %d: files to %d: %v", n.cfg.ID, t.msg.GetTo(), err)
-			}
+			n.cfg.Logger.Printf("store: node %d: tables to %d: %v after %v", n.cfg.ID, t.msg.GetTo(), cmp.Or(err, errors.New("done")), time.Since(start))
 			n.events.put(func(m *member) { m.filesSent(t.msg.GetTo(), err) })
 		})
 	}

@@ -46,6 +46,7 @@ type config struct {
 	out      string
 	conns    int
 	profile  string
+	trace    string
 	basePort int
 	probe    bool
 	syncs    bool
@@ -147,6 +148,7 @@ func parse(argv []string) (config, error) {
 	fs.StringVar(&c.out, "out", "", "append the results to this file")
 	fs.IntVar(&c.conns, "etcd-conns", 0, "gRPC connections to etcd (default: one per 4 clients)")
 	fs.StringVar(&c.profile, "profile", "", "keel only: write a CPU profile of each member for each point into this directory")
+	fs.StringVar(&c.trace, "trace", "", "keel only: write the metrics and the memory of each member every second to PREFIX.jsonl, and all goroutines when writes stop for 3 s")
 	fs.IntVar(&c.basePort, "base-port", 21000, "first TCP port of the cluster")
 	fs.BoolVar(&c.probe, "probe", false, "only measure the sync latency of the disk under -data, for several ways to write")
 	fs.BoolVar(&c.syncs, "count-syncs", false, "count the sync calls of all members with ptrace; only the count is useful then")
@@ -221,6 +223,12 @@ func oneRun(ctx context.Context, c config, n int) (err error) {
 	defer cl.stop()
 	if err := cl.waitReady(ctx, 30*time.Second); err != nil {
 		return err
+	}
+	if c.trace != "" {
+		if cl.trace, err = startTrace(cl, c.trace); err != nil {
+			return err
+		}
+		defer close(cl.trace.end)
 	}
 	if err := preload(ctx, c, cl); err != nil {
 		return fmt.Errorf("preload: %w%s", err, cl.dead())

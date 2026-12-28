@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -88,5 +89,33 @@ func TestWritesSlowDownAndDoNotStop(t *testing.T) {
 				t.Errorf("want at least %.0f writes in a tick and a pause of %d or less", tc.least, longPause)
 			}
 		})
+	}
+}
+
+// Up to a debt of 8 there is no limit, and each table more halves the pace.
+func TestPaceHalvesWithEachTable(t *testing.T) {
+	g := newGroup(t, 1, lsm.Options{MemtableSize: 2000})
+	g.slow = map[uint64]bool{1: true}
+	m := g.leader()
+	want := map[float64]int{7: math.MaxInt, 8: math.MaxInt, 9: 101, 10: 51, 11: 26, 12: 13}
+	for m.debt < 12 {
+		for len(g.jobs[1]) == 0 || !g.jobs[1][len(g.jobs[1])-1].Flush() {
+			if m.budget = 1 << 20; !g.write(m, "k").ok {
+				t.Fatal("the write did not end")
+			}
+		}
+		j := g.jobs[1][len(g.jobs[1])-1]
+		g.jobs[1] = nil // merges never end here
+		m.jobDone(j, j.Run())
+		g.run()
+		g.tick(1)
+		if w, ok := want[m.debt]; ok && m.budget != w {
+			t.Errorf("debt %v: budget %d, want %d", m.debt, m.budget, w)
+		}
+	}
+	m.budget = -500
+	g.tick(1)
+	if m.budget != -500+13 {
+		t.Errorf("budget %d after a write that was too large, want %d", m.budget, -500+13)
 	}
 }
