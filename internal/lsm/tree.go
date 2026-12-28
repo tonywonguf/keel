@@ -495,7 +495,7 @@ func (j *Job) write() error {
 			if err != nil {
 				return err
 			}
-			w = &tableWriter{f: f}
+			w = &tableWriter{f: disk.InSteps(f)}
 			j.files = append(j.files, num)
 		}
 		if err := w.add(e); err != nil {
@@ -597,6 +597,7 @@ func (t *Tree) Receive(tables []Table, r io.Reader) (*Copy, error) {
 		if err != nil {
 			return err
 		}
+		f = disk.InSteps(f)
 		for off := int64(0); off < x.Size && err == nil; {
 			var n int
 			if n, err = io.ReadFull(r, buf[:min(int64(len(buf)), x.Size-off)]); err == nil {

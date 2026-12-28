@@ -518,6 +518,22 @@ func TestSavesShareOneSync(t *testing.T) {
 	}
 }
 
+// The next segment is prepared beside the writes of the clients. A sync of the
+// whole segment would hold up their syncs.
+func TestSegmentIsPreparedInSteps(t *testing.T) {
+	fs := disk.NewSim()
+	l, _, err := Open(fs, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if fs.LargestSync != disk.StepSize {
+		t.Errorf("one sync had %d bytes, want %d", fs.LargestSync, disk.StepSize)
+	}
+}
+
 func TestOldSegmentsAreDeleted(t *testing.T) {
 	fs := written(t)
 	names, _ := fs.List()

@@ -25,7 +25,6 @@ import (
 const (
 	blockSize  = 16 << 10
 	writeSize  = 1 << 20
-	syncSize   = 4 << 20 // a sync of much more would hold up the syncs of the log
 	footerSize = 24
 	tableMagic = 0x314c42544c45454b // "KEELTBL1", little endian
 	bloomBits  = 10                 // for each key: 1% of the lookups of a missing key read a block
@@ -67,7 +66,6 @@ type tableWriter struct {
 	blocks []blockRef
 	last   string
 	hashes []uint64
-	synced int64
 }
 
 func (w *tableWriter) add(e *entry) error {
@@ -109,11 +107,7 @@ func (w *tableWriter) flush() error {
 	w.off += int64(w.start)
 	w.buf = append(w.buf[:0], w.buf[w.start:]...)
 	w.start = 0
-	if w.off-w.synced < syncSize {
-		return nil
-	}
-	w.synced = w.off
-	return w.f.Sync()
+	return nil
 }
 
 func (w *tableWriter) size() int64 { return w.off + int64(len(w.buf)) }

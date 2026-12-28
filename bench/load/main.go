@@ -72,13 +72,13 @@ type result struct {
 	P99      float64 `json:"p99_ms"`
 	P999     float64 `json:"p999_ms"`
 	Max      float64 `json:"max_ms"`
-	SyncMS   float64 `json:"disk_sync_p50_ms"`      // append 4 KiB + fsync, before the run
-	OwnCPU   float64 `json:"own_cpu_cores"`         // cluster and load generator
-	OtherCPU float64 `json:"other_cpu_cores"`       // everything else on the machine
-	WriteMB  float64 `json:"disk_write_mb_per_sec"` // all members together
-	MemberMB float64 `json:"member_mb"`             // resident memory of the largest member, at the end
-	Syncs    int     `json:"syncs,omitempty"`       // calls of all members, with -count-syncs
-	Throttle int     `json:"throttled_periods"`     // 100 ms periods in which a CPU quota stopped the cluster
+	SyncMS   float64 `json:"disk_sync_p50_ms"`        // append 4 KiB + fsync, before the run
+	OwnCPU   float64 `json:"own_cpu_cores"`           // cluster and load generator
+	OtherCPU float64 `json:"other_cpu_cores"`         // everything else on the machine
+	WriteMB  float64 `json:"device_write_mb_per_sec"` // of the disk with the data, all programs
+	MemberMB float64 `json:"member_mb"`               // resident memory of the largest member, at the end
+	Syncs    int     `json:"syncs,omitempty"`         // calls of all members, with -count-syncs
+	Throttle int     `json:"throttled_periods"`       // 100 ms periods in which a CPU quota stopped the cluster
 	Discard  string  `json:"discarded,omitempty"`
 	FirstErr string  `json:"first_error,omitempty"`
 }

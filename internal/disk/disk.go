@@ -49,3 +49,31 @@ type File interface {
 	Sync() error
 	Close() error
 }
+
+// StepSize limits what one sync of a large file has to write. The disk gives
+// its answers in order, so a sync of the log waits for the one before it. At
+// 200 MB/s this step takes 2.5 ms, and 16 MiB at once would take 80 ms.
+const StepSize = 512 << 10
+
+// InSteps returns a new file that syncs itself after each StepSize bytes. The
+// last Sync stays with the caller.
+func InSteps(f File) File { return &stepFile{File: f} }
+
+type stepFile struct {
+	File
+	waiting int // bytes without a sync
+}
+
+func (s *stepFile) WriteAt(p []byte, off int64) (n int, err error) {
+	for len(p) > n && err == nil {
+		k := min(len(p)-n, StepSize-s.waiting)
+		k, err = s.File.WriteAt(p[n:n+k], off+int64(n))
+		n += k
+		s.waiting += k
+		if s.waiting == StepSize && err == nil {
+			s.waiting = 0
+			err = s.Sync()
+		}
+	}
+	return n, err
+}

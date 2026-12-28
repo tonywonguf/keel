@@ -209,6 +209,47 @@ func TestFullDisk(t *testing.T) {
 	write(t, s, "b", 0, "1234567890")
 }
 
+func TestInSteps(t *testing.T) {
+	var want []byte
+	for _, last := range []bool{false, true} {
+		s := NewSim()
+		f, err := s.Create("a")
+		must(t, errors.Join(err, s.SyncDir()))
+		big := InSteps(f)
+		want = nil
+		for i, n := range []int{100, StepSize, 3 * StepSize, StepSize - 100, 7} {
+			p := bytes.Repeat([]byte{byte('a' + i)}, n)
+			if got, err := big.WriteAt(p, int64(len(want))); got != n || err != nil {
+				t.Fatalf("write %d = %d, %v", i, got, err)
+			}
+			want = append(want, p...)
+		}
+		durable := want[:5*StepSize] // 5 steps are full, and 7 bytes wait for the caller
+		if last {
+			must(t, big.Sync())
+			durable = want
+		}
+		if s.LargestSync != StepSize {
+			t.Errorf("one sync had %d bytes, want %d", s.LargestSync, StepSize)
+		}
+		if got := content(t, s.PowerLoss(nil), "a"); got != string(durable) {
+			t.Errorf("%d bytes are durable, want %d", len(got), len(durable))
+		}
+	}
+	// A failed step is an error of the write, and an error says how far it came.
+	s := NewSim()
+	f, err := s.Create("a")
+	must(t, err)
+	s.FailSyncAt = s.Ops() + 2
+	if n, err := InSteps(f).WriteAt(want, 0); n != StepSize || !errors.Is(err, ErrSync) {
+		t.Errorf("write with a failed sync = %d, %v", n, err)
+	}
+	s.Capacity = StepSize + 10
+	if n, err := InSteps(f).WriteAt(want, 0); n != StepSize || !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("write on a full disk = %d, %v", n, err)
+	}
+}
+
 func TestChange(t *testing.T) {
 	s := NewSim()
 	write(t, s, "a", 0, "abc")

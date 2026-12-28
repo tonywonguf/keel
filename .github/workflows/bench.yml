@@ -20,6 +20,9 @@ on:
       keys:
         description: number of keys for the parts "large" and "steady" (empty = their default)
         default: ""
+      old:
+        description: commit of the version that is called "old"
+        default: "580419f2bc5784ae87f8e667ec4c27a3771b26a1"
       memory:
         description: memory limit of each member in the part "large"
         default: "512M"
@@ -36,7 +39,7 @@ jobs:
       SYSTEMS: ${{ inputs.systems }}
       KEYS: ${{ inputs.keys }}
       MEMORY: ${{ inputs.memory }}
-      OLD: 580419f2bc5784ae87f8e667ec4c27a3771b26a1
+      OLD: ${{ inputs.old }}
       ETCD: v3.7.5
       ETCD_SHA256: c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4
       ETCD_COMMIT: fa584c3d18508839a18415675572391aeacd0646

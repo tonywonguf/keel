@@ -49,6 +49,8 @@ type Sim struct {
 	LieAboutSync bool
 	// Capacity is the number of bytes that all files can have. 0: no limit.
 	Capacity int
+	// LargestSync is the most bytes that one Sync had to write.
+	LargestSync int
 }
 
 type inode struct {
@@ -382,6 +384,7 @@ func (f *simFile) Sync() error {
 	if f.s.LieAboutSync {
 		return nil
 	}
+	f.s.LargestSync = max(f.s.LargestSync, len(f.n.dirty)*SectorSize)
 	for sec := range f.n.dirty {
 		src := sector(f.n.cache, sec)
 		if need := sec*SectorSize + len(src); need > len(f.n.disk) {

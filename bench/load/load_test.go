@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,11 +78,45 @@ func TestRestartAndProcFields(t *testing.T) {
 	if now := cl.cmds[0]; now.Process.Pid == old.Process.Pid || !slices.Equal(now.Args, old.Args) {
 		t.Errorf("the new process: %v", now)
 	}
-	if v := procField(os.Getpid(), "io", "write_bytes:"); v < 0 {
-		t.Errorf("written = %v", v)
-	}
 	if v := procField(os.Getpid(), "status", "no such field"); v != 0 {
 		t.Errorf("missing field = %v", v)
+	}
+}
+
+// 1 MiB in small pieces is a bit more than 1 MiB on the disk, and not many
+// times more. Other programs write too, so the test takes the best of ten.
+func TestDiskWrites(t *testing.T) {
+	dir := "." // the temporary directory can be in memory
+	if diskWrites(dir) == 0 {
+		t.Skip("no counter for this disk")
+	}
+	best := math.Inf(1)
+	for range 10 {
+		before := diskWrites(dir)
+		f, err := os.CreateTemp(dir, "disk-writes-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(f.Name())
+		for range 1024 {
+			if _, err := f.Write(make([]byte, 1024)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if n := diskWrites(dir) - before; n < 1<<20 {
+			t.Fatalf("%v bytes on the disk after a sync of 1 MiB", n)
+		} else {
+			best = min(best, n)
+		}
+	}
+	if best > 4<<20 {
+		t.Errorf("%v bytes for 1 MiB", best)
+	}
+	if v := diskWrites("no such directory"); v != 0 {
+		t.Errorf("missing directory = %v", v)
 	}
 }
 

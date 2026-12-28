@@ -57,6 +57,9 @@ func TestLargeTable(t *testing.T) {
 	if got := tree.List(); len(got) != 1 || got[0].Size < 3*writeSize {
 		t.Fatalf("tables %v", got)
 	}
+	if fs.LargestSync > disk.StepSize+disk.SectorSize { // the ends of a step can share a sector
+		t.Errorf("one sync had %d bytes, want %d", fs.LargestSync, disk.StepSize)
+	}
 	x := tree.cur.levels[0][0]
 	next := int64(0)
 	for i, b := range x.blocks {
@@ -94,10 +97,14 @@ func TestLargeTable(t *testing.T) {
 
 	v := tree.View(keys)
 	defer v.Release()
-	other := openTree(t, disk.NewSim(), nil, Options{})
+	otherFS := disk.NewSim()
+	other := openTree(t, otherFS, nil, Options{})
 	got, err := other.Receive(v.Tables(), v.Files())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if otherFS.LargestSync != disk.StepSize {
+		t.Errorf("one sync of a received table had %d bytes, want %d", otherFS.LargestSync, disk.StepSize)
 	}
 	other.Replace(got)
 	check(other)
