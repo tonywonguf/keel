@@ -70,6 +70,7 @@ Each of these was a fault in a first version of this design.
 3. **A new member causes a flush**, because raft refuses a state that does not contain the receiver.
 4. **Copied tables keep their order of age**, or an old value hides a new one.
 5. **A leader that is full takes no new writes**: no room in the log, or merges that are too far behind.
+6. **The only member of a cluster waits with its reads** until it has applied an entry of its new term. The commit index on its disk can be older than the last confirmed write. Raft lets the reads of a new leader wait, but not in a group of one. A test with two real processes found it by chance, then the simulation got clusters of one member.
 
 ### 6. The hint of a dead leader
 

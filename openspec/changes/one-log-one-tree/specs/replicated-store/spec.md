@@ -16,6 +16,10 @@ Each write, delete, read and range read SHALL appear to happen at one point in t
 - **WHEN** a leader is cut off from the majority and a client asks it for a key
 - **THEN** it does not answer with a value
 
+#### Scenario: One member after a restart
+- **WHEN** the only member of a cluster starts again and a read comes before it has applied an entry of its new term
+- **THEN** the read waits, because the commit index on the disk can be older than the last confirmed write
+
 ### Requirement: A confirmed write is never lost
 The store SHALL confirm a write only when a majority of the voters has it on stable storage. It SHALL keep the write when any members crash or lose power, as long as the disks keep what they reported as synced.
 

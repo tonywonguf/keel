@@ -26,4 +26,4 @@
 - [ ] 5.2 Benchmarks: old, new and etcd, 5 rounds, with the number of syncs
 - [ ] 5.3 Data larger than memory, long run with a fixed rate, restart time
 - [ ] 5.4 README, diagram, feature map, known limits
-- [ ] 5.5 Remove `internal/kv`
+- [x] 5.5 Remove `internal/kv`
