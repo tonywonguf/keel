@@ -8,4 +8,4 @@
 - [x] 1.6 Graceful stop with a dead follower, and the way back from a scale-up; verify: `TestShutdownWithDeadFollower`, `TestScaleUpCanBeTakenBack`
 - [x] 1.7 Mutation run on the changed files; verify: `docs/mutation.md`
 - [x] 1.8 Lock on the data directory; verify: `TestOneProcessForEachDataDir` (two real processes), `TestLock`
-- [ ] 1.9 End-to-end test on kind with crashes, kills, partitions and an upgrade; verify: `bench/results`
+- [x] 1.9 End-to-end test on kind with crashes, kills, partitions and an upgrade; verify: `bench/results/e2e-github-2026-12-28`
