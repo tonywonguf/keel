@@ -447,6 +447,61 @@ func TestWhichChangesAreLegal(t *testing.T) {
 	}
 }
 
+// A leader hands over to the member with the longest log, and a learner gets its
+// vote only when its log has almost everything.
+func TestWhoIsBehind(t *testing.T) {
+	g := newGroup(t, 4, lsm.Options{})
+	lead := g.leader()
+	g.tick(2) // all members answer
+	var others []uint64
+	for id := range uint64(4) {
+		if id+1 != lead.id {
+			others = append(others, id+1)
+		}
+	}
+	if got := lead.successors(); !slices.Equal(got, others) {
+		t.Fatalf("successors %v, want %v", got, others)
+	}
+	behind := others[0]
+	g.down[behind] = true
+	for i := range lead.cfg.MaxLag {
+		g.write(lead, fmt.Sprint("k", i))
+	}
+	if !lead.caughtUp(behind) {
+		t.Errorf("a member that misses %d entries is too far behind", lead.cfg.MaxLag)
+	}
+	g.write(lead, "one more")
+	if lead.caughtUp(behind) {
+		t.Errorf("a member that misses %d entries has caught up", lead.cfg.MaxLag+1)
+	}
+	if !lead.caughtUp(others[1]) || g.ms[others[1]].caughtUp(lead.id) {
+		t.Error("only the leader knows who has caught up")
+	}
+	if got, want := lead.successors(), []uint64{others[1], others[2], behind}; !slices.Equal(got, want) {
+		t.Errorf("successors %v, want %v", got, want)
+	}
+}
+
+func TestStatusIsInOrder(t *testing.T) {
+	g := newGroup(t, 3, lsm.Options{})
+	lead := g.leader()
+	for id, typ := range map[uint64]pb.ConfChangeType{4: pb.ConfChangeAddLearnerNode, 5: pb.ConfChangeAddNode} {
+		lead.do(&request{op: opChange, change: &pb.ConfChange{Type: typ.Enum(), NodeId: new(id)}, url: "x", done: func(r result) {
+			if r.err != nil {
+				t.Error(r.err)
+			}
+		}})
+		g.run()
+	}
+	var got []uint64
+	for _, m := range lead.status().Members {
+		got = append(got, m.ID)
+	}
+	if !slices.Equal(got, []uint64{1, 2, 3, 4, 5}) {
+		t.Errorf("members %v", got)
+	}
+}
+
 func TestRaftLogger(t *testing.T) {
 	var b strings.Builder
 	l := raftLogger{&raft.DefaultLogger{Logger: log.New(&b, "", 0)}}

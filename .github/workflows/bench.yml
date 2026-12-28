@@ -59,6 +59,13 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo loginctl enable-linger "$USER" # systemd-run --user needs it
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Make a sync flush the cache of the disk
+        # The runner image mounts its disk with nobarrier. A sync is very fast
+        # then, but a power loss could lose what it wrote.
+        run: |
+          m=$(findmnt -no TARGET -T "$RUNNER_TEMP")
+          sudo mount -o remount,barrier=1 "$m"
+          ! findmnt -no OPTIONS "$m" | grep -qE 'nobarrier|barrier=0'
       - name: Describe the machine
         run: |
           {
@@ -69,6 +76,7 @@ jobs:
             echo "disk: $(findmnt -no SOURCE,FSTYPE,OPTIONS -T "$RUNNER_TEMP"), $(df -h --output=avail "$RUNNER_TEMP" | tail -1) free"
             lsblk -do NAME,SIZE,ROTA,MODEL
           } | tee out/machine.txt
+          bin/load -probe -data "$RUNNER_TEMP" | tee -a out/machine.txt
       - name: Measure
         run: |
           pairs=()
