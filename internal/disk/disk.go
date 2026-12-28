@@ -17,8 +17,8 @@ type FS interface {
 	Create(name string) (File, error)
 	// OpenWrite opens a file that exists for writes at an offset.
 	OpenWrite(name string) (File, error)
-	// Open reads a file from its start.
-	Open(name string) (io.ReadCloser, error)
+	// Open opens a file for reading. It stays readable after a Remove.
+	Open(name string) (Reader, error)
 	// ReadDisk returns the complete file as it is on the disk. The page cache
 	// is not enough: after a failed sync it can hold data that the disk does
 	// not have.
@@ -29,6 +29,15 @@ type FS interface {
 	List() ([]string, error)
 	// SyncDir makes all creates, renames and removes durable.
 	SyncDir() error
+}
+
+// Reader is a file that is open for reading. ReadAt can be used by several
+// goroutines at once.
+type Reader interface {
+	io.Reader
+	io.ReaderAt
+	io.Closer
+	Size() int64
 }
 
 // File is a file that is open for writing.

@@ -29,7 +29,9 @@ const (
 
 	recState byte = 1 // pb.HardState
 	recEntry byte = 2 // pb.Entry
-	recMark  byte = 3 // Mark
+	recMark  byte = 3 // Mark: index, term, received, data
+
+	markSize = 17 // without the data
 )
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
@@ -82,7 +84,7 @@ func encodeFrame(buf []byte, seq uint64, state *pb.HardState, saves []Save) ([]b
 			m := binary.LittleEndian.AppendUint64(nil, s.Mark.Index)
 			m = binary.LittleEndian.AppendUint64(m, s.Mark.Term)
 			m = append(m, map[bool]byte{true: 1}[s.Mark.Received])
-			b = putRecord(b, recMark, m)
+			b = putRecord(b, recMark, append(m, s.Mark.Data...))
 		}
 		for _, e := range s.Entries {
 			if b, err = putMessage(b, recEntry, e); err != nil {

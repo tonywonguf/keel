@@ -125,7 +125,7 @@ func (s *Sim) OpenWrite(name string) (File, error) {
 }
 
 // Open implements FS.
-func (s *Sim) Open(name string) (io.ReadCloser, error) {
+func (s *Sim) Open(name string) (Reader, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.read(); err != nil {
@@ -135,7 +135,9 @@ func (s *Sim) Open(name string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return io.NopCloser(bytes.NewReader(bytes.Clone(n.cache))), nil
+	r := &simReader{s: s, n: n, size: int64(len(n.cache))}
+	r.Reader = io.NewSectionReader(r, 0, r.size)
+	return r, nil
 }
 
 // ReadDisk implements FS. Like O_DIRECT it first writes the dirty sectors
@@ -313,6 +315,26 @@ func (s *Sim) used() int {
 	}
 	return sum
 }
+
+type simReader struct {
+	io.Reader
+	s    *Sim
+	n    *inode
+	size int64
+}
+
+func (r *simReader) Size() int64 { return r.size }
+
+func (r *simReader) ReadAt(p []byte, off int64) (int, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if err := r.s.read(); err != nil {
+		return 0, err
+	}
+	return bytes.NewReader(r.n.cache).ReadAt(p, off)
+}
+
+func (r *simReader) Close() error { return nil }
 
 type simFile struct {
 	s *Sim

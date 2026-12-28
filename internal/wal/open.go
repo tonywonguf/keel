@@ -204,10 +204,10 @@ func (r *replay) frame(records []byte, l *Log) error {
 			l.addEntry(e.GetIndex())
 			return r.entry(e)
 		case recMark:
-			if len(payload) != 17 {
+			if len(payload) < markSize {
 				return fmt.Errorf("a mark has %d bytes", len(payload))
 			}
-			m := Mark{binary.LittleEndian.Uint64(payload), binary.LittleEndian.Uint64(payload[8:]), payload[16] == 1}
+			m := Mark{binary.LittleEndian.Uint64(payload), binary.LittleEndian.Uint64(payload[8:]), payload[16] == 1, string(payload[markSize:])}
 			l.setMark(m)
 			return r.setMark(m)
 		}

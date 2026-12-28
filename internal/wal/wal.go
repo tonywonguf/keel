@@ -31,19 +31,22 @@ var (
 	ErrFailed = errors.New("wal: an earlier write failed")
 )
 
-// Mark says that the snapshot file for this index is complete and durable.
+// Mark says that the state up to this index is complete and durable in other
+// files. The newest mark counts.
 type Mark struct {
 	Index, Term uint64
-	// Received is set for a snapshot from the leader. It replaces the log: the
+	// Received is set for a state from the leader. It replaces the log: the
 	// entries before it can be from a leader that lost its term.
 	Received bool
+	// Data belongs to the caller: it says which files have the state.
+	Data string
 }
 
 // Save is one change that must be durable. The parts apply in the order in
 // which they stand here.
 type Save struct {
 	State   *pb.HardState // nil: no change
-	Mark    *Mark         // nil: no new snapshot
+	Mark    *Mark         // nil: no new one
 	Entries []*pb.Entry   // the first one replaces everything from its index on
 }
 
