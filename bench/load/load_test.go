@@ -65,6 +65,14 @@ func TestRestartAndProcFields(t *testing.T) {
 		t.Skip(err)
 	}
 	defer cl.stop()
+	if _, err := out.WriteString("a reason"); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(t.TempDir(), "kept")
+	cl.keepLogs(kept)
+	if b, err := os.ReadFile(kept + "-m1.log"); err != nil || string(b) != "a reason" {
+		t.Errorf("kept log = %q, %v", b, err)
+	}
 	if mb := cl.memory(); mb <= 0 || mb > 100 {
 		t.Errorf("memory of sleep = %v MB", mb)
 	}

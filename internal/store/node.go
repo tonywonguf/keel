@@ -35,6 +35,9 @@ import (
 	"github.com/tonywonguf/keel/internal/wal"
 )
 
+// slowSync is worth a line in the log: half of the default election timeout.
+const slowSync = 500 * time.Millisecond
+
 // Errors of a request. The HTTP layer maps them to status codes.
 var (
 	ErrNotFound = errors.New("store: key not found")
@@ -288,7 +291,11 @@ func (n *Node) runLog() {
 		if now := synced(saves); len(now) > 0 {
 			start := time.Now()
 			err = n.log.Save(now...)
-			n.metric.syncs.Observe(time.Since(start).Seconds())
+			took := time.Since(start)
+			n.metric.syncs.Observe(took.Seconds())
+			if took > slowSync {
+				n.cfg.Logger.Printf("store: node %d: one sync of the log took %v", n.cfg.ID, took)
+			}
 		}
 		noSpace := n.log.NoSpace()
 		n.events.put(func(m *member) { m.saved(saves, noSpace, err) })

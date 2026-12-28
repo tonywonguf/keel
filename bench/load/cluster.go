@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -127,6 +128,19 @@ func (cl *cluster) stop() {
 			_ = f.Close()
 		}
 	})
+}
+
+// keepLogs copies what the members have logged to files that stay after the run.
+func (cl *cluster) keepLogs(prefix string) {
+	for i, f := range cl.logs {
+		b, err := os.ReadFile(f.Name())
+		if err == nil {
+			err = os.WriteFile(fmt.Sprintf("%s-m%d.log", prefix, i+1), b, 0o644)
+		}
+		if err != nil {
+			log.Printf("log of member %d: %v", i+1, err)
+		}
+	}
 }
 
 // waitReady waits until every member answers a linearizable read.

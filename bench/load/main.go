@@ -235,6 +235,9 @@ func oneRun(ctx context.Context, c config, n int) error {
 				if err := emit(c.out, r); err != nil {
 					return err
 				}
+				if r.Errors > 0 && c.out != "" {
+					cl.keepLogs(fmt.Sprintf("%s-errors-%s-n%d-run%d-%s-c%d", c.out, c.label, c.nodes, n, op, clients))
+				}
 				if r.Discard == "" {
 					break
 				}
