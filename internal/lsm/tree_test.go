@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -302,7 +303,7 @@ func TestEveryBitFlipOfATable(t *testing.T) {
 			}
 		}
 	}
-	if _, err := Open(disk.NewSim(), m.tables, small); !errors.Is(err, ErrDamaged) {
+	if _, err := Open(disk.NewSim(), m.tables, small); !errors.Is(err, ErrDamaged) || !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("open without the files: %v", err)
 	}
 }
@@ -334,6 +335,25 @@ func TestDamageShowsInReadsAndMerges(t *testing.T) {
 	tree.Drop(j)
 	if !slices.Equal(before, tree.List()) || tree.NextJob() == nil {
 		t.Error("the tree changed, or a failed job is not tried again")
+	}
+}
+
+// A read error is no proof of damage, so it must show its cause.
+func TestReadErrorShowsItsCause(t *testing.T) {
+	m := filled(t)
+	tree, err := Open(m.fs, m.tables, small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := tree.View(m.seq)
+	defer v.Release()
+	m.fs.PowerOffAt = m.fs.Ops() + 1
+	_ = m.fs.SyncDir()
+	if _, _, err := v.Get(tree.cur.tables()[0].first); !errors.Is(err, disk.ErrPower) {
+		t.Errorf("get: %v", err)
+	}
+	if err := v.Scan("", func(string, []byte) bool { return true }); !errors.Is(err, disk.ErrPower) {
+		t.Errorf("scan: %v", err)
 	}
 }
 

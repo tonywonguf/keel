@@ -1007,6 +1007,14 @@ func (w *world) changeMembers() {
 func (w *world) finish() {
 	clear(w.cut)
 	w.drop, w.crash, w.tick = 0, 0, 0.02
+	for _, s := range w.members {
+		// The last event can have cut the power of a member that did nothing
+		// since then, for example when an old view was released.
+		if s.m != nil {
+			w.checkPower(s)
+		}
+		s.disk.PowerOffAt = 0
+	}
 	quiet := func() bool {
 		for _, s := range w.members {
 			if _, in := w.conf[s.id]; in && (s.m == nil || s.m.applied != uint64(len(w.list)) || s.m.lead == 0 || s.m.tree.Busy() || len(s.jobs)+len(s.ran)+len(s.saves)+len(s.ended)+len(s.back) > 0) {

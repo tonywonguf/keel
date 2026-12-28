@@ -32,7 +32,8 @@ const (
 	bloomProbe = 7
 )
 
-// ErrDamaged means that a table does not have the content that was written.
+// ErrDamaged means that a table cannot be read, or does not have the content
+// that was written.
 var ErrDamaged = errors.New("lsm: damaged table")
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
@@ -143,7 +144,7 @@ func openTable(fs disk.FS, t Table) (*table, error) {
 	bad := func(why string) (*table, error) { return nil, out.damaged(why) }
 	f, err := fs.Open(tableName(t.Num))
 	if err != nil {
-		return bad(err.Error())
+		return nil, out.unreadable(err)
 	}
 	out.f = f
 	ok := false
@@ -157,7 +158,7 @@ func openTable(fs disk.FS, t Table) (*table, error) {
 	}
 	footer := make([]byte, footerSize)
 	if _, err := f.ReadAt(footer, t.Size-footerSize); err != nil {
-		return bad(err.Error())
+		return nil, out.unreadable(err)
 	}
 	le := binary.LittleEndian
 	at, n := le.Uint64(footer), int64(le.Uint32(footer[8:]))
@@ -166,7 +167,7 @@ func openTable(fs disk.FS, t Table) (*table, error) {
 	}
 	tail := make([]byte, n)
 	if _, err := f.ReadAt(tail, int64(at)); err != nil {
-		return bad(err.Error())
+		return nil, out.unreadable(err)
 	}
 	if crc32.Checksum(tail, crcTable) != le.Uint32(footer[12:]) {
 		return bad("wrong checksum of the tail")
@@ -192,6 +193,11 @@ func (t *table) damaged(why string) error {
 	return fmt.Errorf("%w: %s: %s", ErrDamaged, tableName(t.Num), why)
 }
 
+// unreadable keeps the cause, for example an I/O error of the disk.
+func (t *table) unreadable(err error) error {
+	return fmt.Errorf("%w: %s: %w", ErrDamaged, tableName(t.Num), err)
+}
+
 // release ends one use. The last one closes the file, and deletes it if the
 // manifest does not name it any more.
 func (t *table) release() {
@@ -212,7 +218,7 @@ func (t *table) block(i int, buf *[]byte) ([]byte, error) {
 	ref := t.blocks[i]
 	*buf = slices.Grow((*buf)[:0], ref.size)[:ref.size]
 	if _, err := t.f.ReadAt(*buf, ref.off); err != nil {
-		return nil, t.damaged(err.Error())
+		return nil, t.unreadable(err)
 	}
 	b, sum := (*buf)[:ref.size-4], binary.LittleEndian.Uint32((*buf)[ref.size-4:])
 	if crc32.Checksum(b, crcTable) != sum {
