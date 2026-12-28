@@ -77,6 +77,23 @@ leader crash, 20 rounds, kill to first ack p50 1.29 s, p90 1.72 s, max
 194 ms; 0 of 11495 acknowledged probe writes lost; porcupine Ok on 10176
 and 18668 operations.
 
+### The new log, on GitHub runners (2026-12-28)
+
+The runs above used the version before the repair of the log. The same test on
+hosted runners with 4 CPUs, 3-member KVCluster, 1 control plane and 3 workers
+([results](bench/results/e2e-github-2026-12-28)):
+
+| Fault | Count | p50 | p99 | max |
+|---|---|---|---|---|
+| Leader crash | 100 | 1.17 s | 1.88 s | 1.92 s |
+| Leader pod force-delete | 100 | 104 ms | 136 ms | 144 ms |
+| Leader isolated | 20 | 1.11 s | 1.90 s | 1.90 s |
+
+0 of 70,852 acknowledged writes were lost, and porcupine found the histories
+(786,015 operations) linearizable. The version before the repair fails this test
+on the same runners: after 1 to 4 crashes a member does not start again, because
+two processes wrote to one log.
+
 ### Loopback, one process (2026-12-10)
 
 `cmd/failover-bench` runs a cluster in one process on loopback and kills the
