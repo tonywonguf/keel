@@ -308,7 +308,13 @@ func TestWriteIsProposedAgainInTheNextTerm(t *testing.T) {
 	out := old.testStep(t, nil)
 	old.saved(out.saves, false, nil)
 	old.testStep(t, nil)
-	if first.ok || second.ok {
+	var change error
+	others[0].do(&request{
+		op: opChange, change: &pb.ConfChange{Type: pb.ConfChangeRemoveNode.Enum(), NodeId: new(old.id)},
+		done: func(r result) { change = r.err },
+	})
+	g.run()
+	if first.ok || second.ok || change != nil {
 		t.Fatal("a write ended without a majority")
 	}
 	for _, m := range others {
@@ -318,6 +324,9 @@ func TestWriteIsProposedAgainInTheNextTerm(t *testing.T) {
 	g.tick(3)
 	if !first.ok || first.err != nil {
 		t.Errorf("the write of the follower: %+v", first)
+	}
+	if !errors.Is(change, ErrDropped) || len(others[0].conf.GetVoters()) != 3 {
+		t.Errorf("the change of the members: %v, now %v", change, others[0].conf)
 	}
 	g.down[old.id] = false
 	g.tick(3)

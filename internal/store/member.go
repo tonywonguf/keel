@@ -629,14 +629,21 @@ func (m *member) propose() {
 // again proposes writes a second time when the first entry of a new term is
 // applied. A write that was sent in an older term can only be in an entry of
 // that term, all of these come before, and it was not in one. So it can never
-// happen, and the client does not have to know that a leader died.
+// happen, and the client does not have to know that a leader died. A change of
+// the members is refused: the caller must look at the present ones first.
 func (m *member) again(term uint64) {
 	var old []*request
 	m.sent = slices.DeleteFunc(m.sent, func(r *request) bool {
-		if !r.over && r.term < term {
+		switch {
+		case r.over || r.term >= term:
+			return r.over
+		case r.op == opChange:
+			r.answer(result{err: ErrDropped})
+			delete(m.byID, r.id)
+		default:
 			old = append(old, r)
 		}
-		return r.over || r.term < term
+		return true
 	})
 	m.waiting = append(old, m.waiting...)
 }
