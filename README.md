@@ -61,7 +61,11 @@ Other results of the same run:
   1.82 s); the isolated leader stepped down in p50
   1.65 s (max 1.98 s).
 - Acknowledged writes lost: 0 of 56669 acknowledged probe writes
-  (all phases), each read back with a linearizable read.
+  (all phases: 55732 while leaders were killed, crashed or isolated, and 937
+  during the rolling upgrade), each read back with a linearizable read. This
+  test kills processes. It does not cut the power and does not damage files:
+  the log of that version could lose confirmed data in such a case (see
+  [Faults of older versions](#faults-of-older-versions)).
 - Linearizability: porcupine found every recorded history linearizable:
   kills 41821 operations; crashes 40648 operations; partitions 4815 operations; upgrade 1139 operations. Each check took less than 0.1 s.
 
@@ -87,6 +91,26 @@ leader (the node stops; no hand-off). AMD Ryzen 5 3600 (12 threads), Linux
 
 Failover is almost all election timeout. Followers must miss heartbeats for a
 full randomized timeout before they campaign.
+
+### Throughput
+
+`bench/load` starts a cluster on loopback, runs closed-loop clients and
+measures keel and etcd in the same way: 3 members on one NVMe disk (ext4),
+real syncs, 256-byte values, 100,000 keys, reads linearizable in both. Members
+and clients share 6 cores of a Ryzen 7 4800H. This table is for commit 580419f
+(before the new log) and is the median of 3 runs. One point was measured again
+because a CPU quota had stopped the cluster. Raw results, 5 members, profile and
+commands: [bench/results/2026-12-27-baseline](bench/results/2026-12-27-baseline).
+
+| Clients | keel writes/s (p50 / p99 ms) | etcd 3.7.5 writes/s | keel reads/s | etcd 3.7.5 reads/s |
+|---:|---|---|---|---|
+| 1 | 76 (11.9 / 16.8) | 206 (3.6 / 14.9) | 2,323 (0.4 / 0.6) | 2,082 (0.5 / 0.7) |
+| 16 | 252 (51 / 94) | 775 (19 / 41) | 4,231 (3.0 / 7.3) | 11,277 (1.3 / 3.2) |
+| 64 | 930 (78 / 99) | 1,842 (32 / 63) | 4,168 (12 / 26) | 20,216 (2.9 / 7.7) |
+| 256 | 2,300 (119 / 449) | 6,270 (41 / 66) | 4,133 (48 / 94) | 27,583 (8.7 / 21.3) |
+
+etcd wins nearly every point. The raft loop of keel waits for each sync, and
+each read asks the majority on its own.
 
 ### Monitoring
 
@@ -116,13 +140,36 @@ survivor: [docs/mutation.md](docs/mutation.md).
 
 ## keel-kv: the store
 
-Each node keeps the raft log in memory and on disk: an append-only WAL (one
-CRC32C per record, fsync before raft messages leave the node) and snapshot
-files. A restart recovers the snapshot, the HardState and the log. Every
-`--snapshot-every` applied entries the node takes a snapshot, compacts the
-in-memory log (it keeps half an interval for slow followers) and rewrites the
-WAL. A torn last WAL record (a crash in the middle of a write) is dropped. A
-whole record with a bad CRC stops the start with an error.
+Each member keeps the raft log in memory and on disk. The log on disk is a
+chain of frames in 16 MiB segments that are filled with zeros before their
+first use. One save is one frame: one write and one `fdatasync`, and only then
+a raft message leaves the node. `fdatasync` is enough, because the size, the
+blocks and the name of a segment are durable (`fsync` of the file and of the
+directory) before the first frame goes into it.
+
+Frame *n+1* is written only after frame *n* is synced. So a good frame *n+1*
+proves that frame *n* was on the disk. At the start this separates a write
+that a power loss cut short, which is dropped as one unit, from damage to
+confirmed data, which stops the start with an error.
+
+Every `--snapshot-every` applied entries the node writes a snapshot file, if
+the log is at least as large as the last snapshot. A snapshot counts only when
+the log has a mark for it. Then old segments are deleted, and nothing is
+rewritten. The in-memory log keeps half an interval for slow followers, until
+the next restart. The design is in
+[openspec/changes/archive](openspec/changes/archive), the code in
+`internal/wal` and `internal/disk`.
+
+What the tests prove: `internal/disk` has a simulated disk that drops, on a
+power loss, any subset of the sectors and file names that were not synced. The
+log is cut at every disk operation, each bit of a log is flipped, each sector
+is zeroed, and each sync fails once. Clusters of three members lose power
+together, again and again, and lose no acknowledged write. **No real power cut
+was tested.** The simulated disk is a model: a sector of 512 bytes is written
+completely or not at all, and a disk that confirms a sync tells the truth.
+
+A data directory of a version before 2026-12-27 (`wal.log`) is refused with an
+error. There is no migration.
 
 Raft runs with PreVote and CheckQuorum. A leader that loses its quorum steps
 down, and a partitioned node cannot disturb the cluster when it returns.
@@ -136,7 +183,7 @@ down, and a partitioned node cannot disturb the cluster when it returns.
 | `--peer-addr` | `:2380` | raft traffic (`POST /raft/message`, protobuf) |
 | `--peers` | | all members, this node too: `1=http://kv-0.kv.ns.svc:2380,2=...` |
 | `--join` | false | start as a new member of a running cluster (call `/members/add` first) |
-| `--data-dir` | `data` | WAL and snapshots |
+| `--data-dir` | `data` | log and snapshots |
 | `--snapshot-every` | 10000 | entries between snapshots |
 | `--tick`, `--election-ticks` | 100ms, 10 | election timeout is 1 to 2 s |
 | `--shutdown-timeout` | 5s | on SIGTERM a leader hands off leadership, then stops |
@@ -312,13 +359,13 @@ Makefile pins the versions of `setup-envtest`, `controller-gen` and the
 envtest binaries. `TestEnvtest` starts a real kube-apiserver, which does not
 start on a system with no default network route.
 
-- keel-kv component tests: WAL (write, reopen, overwrite, torn tail at every
-  byte offset, CRC mismatch, gaps), snapshot files (keep 2, fall back on
-  damage), the state machine, every HTTP handler with a fake backend,
+- keel-kv component tests: the simulated disk, the log and the snapshot files
+  (see above), the state machine, every HTTP handler with a fake backend,
   readiness, the crash route, request metrics.
 - keel-kv cluster tests (3 and 5 nodes in one process on loopback): put and
   get through every node, leader kill with no lost acknowledged writes,
-  restart and catch-up (also by snapshot transfer after compaction),
+  restart and catch-up (also by a snapshot of more than 64 MiB), power loss of
+  all members at once, damaged files, graceful stop with a dead follower,
   full-cluster restart, leader partition and heal, add and remove a member,
   leader transfer.
 - Linearizability in one process: 6 clients do put, get and cas on 3 keys
@@ -331,6 +378,28 @@ start on a system with no default network route.
 - End-to-end on kind: see [docs/e2e.md](docs/e2e.md).
 - Mutation testing: see [docs/mutation.md](docs/mutation.md).
 
+## Faults of older versions
+
+Versions before 2026-12-27 had these faults in the log and the snapshots. Each
+one has a test now that failed on commit 580419f. The end-to-end test did not
+find them, because it kills processes and does not cut the power.
+
+- Of 2,960 single flipped bits in a log of 10 entries, 369 cut the log at that
+  place, and the start reported success. A damaged length looked like a torn
+  write.
+- A power loss in the middle of a save could leave a new commit index next to
+  an old entry that was never committed.
+- A damaged newest snapshot started a member on an older state with no error,
+  or stopped it although a second snapshot was there.
+- A crash between a received snapshot and the new log left a member that did
+  not start again after its next write.
+- Zeros at the end of the log, which a file system can leave after a power
+  loss, stopped the start.
+- A snapshot over 64 MiB never reached a follower.
+- SIGTERM on a leader with a dead follower: the leader could hand over to the
+  dead one (8 of 16 tries).
+- A scale-up with a pod that never starts could not be taken back.
+
 ## Known limits
 
 - **One machine.** The kind cluster runs all nodes as containers on one
@@ -341,25 +410,37 @@ start on a system with no default network route.
   nodes in one process.
 - **Crash model.** The crash test exits the process (`os.Exit`). The kernel
   keeps the page cache, so data that keel-kv wrote but the disk did not
-  store yet survives. A power loss is not tested. The fsync calls are in the
-  code, but no test cuts power.
+  store yet survives. A power loss is tested only with a simulated disk.
+- **The last frame.** If the disk loses a complete sector of the very last
+  frame after it confirmed the sync, one member cannot tell this from a torn
+  write and drops the frame. The other members still have it.
+- **A damaged member does not repair itself.** It refuses to start. The way
+  back is to remove the member, delete its volume and add it again.
+- **A new member votes at once.** A scale-up counts the new member in the
+  quorum before its pod is ready. If the pod never starts, set the old size
+  again: the operator then removes the member.
+- **The operator uses a raft id again.** A scale-down followed by a scale-up
+  gives the new pod the id of the removed one. A member that was away during
+  both steps still counts the vote of the new pod as that of the old one, and
+  could help to elect a leader without all confirmed writes. Make sure that all
+  members are healthy before you scale (the operator does this check too).
 - **No TLS and no authentication.** Client, peer and admin traffic is plain
   HTTP. The fault-injection routes are open to anyone who can reach the
   client port. Do not expose keel-kv outside a trusted network.
 - **Partitions are simulated in keel-kv.** The fault injector drops raft
   messages inside the process. It does not drop client traffic or DNS, and
   it is not a network partition at the packet level.
-- **Not tested:** clusters of 7 members, disk-full and slow-disk faults,
+- **Not tested:** clusters of 7 members, disk-full and slow-disk faults on real disks,
   clock jumps, the loss of a PVC (a member that restarts with an empty data
-  directory), concurrent scale and upgrade, an operator restart in the middle
+  directory; it can then vote again although it lost its votes), concurrent scale and upgrade, an operator restart in the middle
   of a step in Kubernetes (a reconcile test resumes interrupted scale steps
   with a fake client, `TestResumesInterruptedScaleSteps`, but no e2e test
-  kills the operator), and load above the small rate of the e2e test
-  (about 104 writes per second).
+  kills the operator), and faults under more load than the small rate of the
+  e2e test (about 104 writes per second).
 - **Terraform on one host only.** The module was applied on one machine
   with rootless podman and a 1-node kind cluster. A 4-node cluster with
   kube-prometheus-stack does not fit in the default inotify limit of one
   host user (128 instances). The module was not tested with docker or on
   a cloud cluster.
-- **Small values.** All tests use short keys and values. Large values and
-  large snapshots are not measured.
+- **Small values.** All tests use short keys and values (up to 256 bytes).
+  Large values are not measured.

@@ -3,9 +3,11 @@ package kv
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pb "go.etcd.io/raft/v3/raftpb"
@@ -14,7 +16,11 @@ import (
 
 const (
 	raftPath      = "/raft/message"
+	snapshotPath  = "/raft/snapshot"
 	peerQueueSize = 4096
+	maxMessage    = 64 << 20
+	// A snapshot transfer stops when no byte moves for this time.
+	snapshotIdle = 30 * time.Second
 )
 
 // stepper is the part of the node that the transport calls.
@@ -22,6 +28,10 @@ type stepper interface {
 	Step(ctx context.Context, m *pb.Message) error
 	ReportUnreachable(id uint64)
 	ReportSnapshot(id uint64, failed bool)
+	// OpenSnapshot opens the snapshot file that a MsgSnap names.
+	OpenSnapshot(index, term uint64) (io.ReadCloser, error)
+	// ReceiveSnapshot makes the file durable. It checks all of it.
+	ReceiveSnapshot(r io.Reader, index, term uint64) error
 	// IsRemoved reports whether id was removed from the cluster.
 	IsRemoved(id uint64) bool
 	// MarkRemoved records that a peer told this node it was removed.
@@ -40,6 +50,8 @@ type transport struct {
 	self   uint64
 	node   stepper
 	client *http.Client
+	// snapClient has no time limit for the complete request.
+	snapClient *http.Client
 
 	mu    sync.RWMutex
 	peers map[uint64]*peer
@@ -53,6 +65,9 @@ type peer struct {
 	prop chan *pb.Message // MsgProp only
 	stop chan struct{}
 	done chan struct{}
+
+	snaps  sync.WaitGroup // running snapshot transfers
+	silent atomic.Bool    // the last message got no answer
 }
 
 func newTransport(self uint64, node stepper) *transport {
@@ -66,6 +81,8 @@ func newTransport(self uint64, node stepper) *transport {
 				IdleConnTimeout:     30 * time.Second,
 			},
 		},
+		snapClient: &http.Client{Transport: &http.Transport{DisableKeepAlives: true}},
+
 		peers: map[uint64]*peer{},
 		drop:  map[uint64]bool{},
 	}
@@ -134,6 +151,14 @@ func (t *transport) dropped() []uint64 {
 	return out
 }
 
+// reachable is true if the peer answered the last message.
+func (t *transport) reachable(id uint64) bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	p, ok := t.peers[id]
+	return ok && !p.silent.Load()
+}
+
 func (t *transport) isDropped(id uint64) bool {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -177,6 +202,7 @@ func (t *transport) run(p *peer) {
 	wg.Go(func() { t.drain(p, p.prop) })
 	t.drain(p, p.q)
 	wg.Wait()
+	p.snaps.Wait()
 }
 
 // drain posts the messages of one queue in order until the peer stops.
@@ -190,11 +216,15 @@ func (t *transport) drain(p *peer, q <-chan *pb.Message) {
 				t.fail(m)
 				continue
 			}
+			if m.GetType() == pb.MsgSnap {
+				// It can take long. Heartbeats must not wait behind it.
+				p.snaps.Go(func() { t.sendSnapshot(p, m) })
+				continue
+			}
 			err := t.post(p.url, m)
+			p.silent.Store(err != nil)
 			if err != nil {
 				t.fail(m)
-			} else if m.GetType() == pb.MsgSnap {
-				t.node.ReportSnapshot(p.id, false)
 			}
 		}
 	}
@@ -206,6 +236,10 @@ func (t *transport) post(url string, m *pb.Message) error {
 		return err
 	}
 	resp, err := t.client.Post(url+raftPath, "application/x-protobuf", bytes.NewReader(b))
+	return t.answer(resp, err)
+}
+
+func (t *transport) answer(resp *http.Response, err error) error {
 	if err != nil {
 		return err
 	}
@@ -221,6 +255,74 @@ func (t *transport) post(url string, m *pb.Message) error {
 		return errPeerStatus
 	}
 	return nil
+}
+
+// sendSnapshot streams the snapshot file to a peer: the length of the message
+// (4 bytes), the message, the file. Raft waits for the report, so there must
+// be one for every outcome.
+func (t *transport) sendSnapshot(p *peer, m *pb.Message) {
+	err := func() error {
+		meta := m.GetSnapshot().GetMetadata()
+		f, err := t.node.OpenSnapshot(meta.GetIndex(), meta.GetTerm())
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		b, err := proto.Marshal(m)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		idle := time.AfterFunc(snapshotIdle, cancel)
+		defer idle.Stop()
+		go func() {
+			select {
+			case <-p.stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		head := append(binary.LittleEndian.AppendUint32(nil, uint32(len(b))), b...)
+		body := io.MultiReader(bytes.NewReader(head), readerFunc(func(b []byte) (int, error) {
+			idle.Reset(snapshotIdle)
+			return f.Read(b)
+		}))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url+snapshotPath, body)
+		if err != nil {
+			return err
+		}
+		return t.answer(t.snapClient.Do(req))
+	}()
+	if err != nil {
+		t.fail(m)
+		return
+	}
+	t.node.ReportSnapshot(p.id, false)
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
+// serveSnapshot receives a snapshot on the peer port. Raft hears of it only
+// when the file is complete, checked and durable.
+func (t *transport) serveSnapshot(w http.ResponseWriter, r *http.Request) {
+	var size [4]byte
+	if _, err := io.ReadFull(r.Body, size[:]); err != nil || binary.LittleEndian.Uint32(size[:]) > maxMessage {
+		http.Error(w, "bad snapshot message", http.StatusBadRequest)
+		return
+	}
+	m, ok := t.message(w, io.LimitReader(r.Body, int64(binary.LittleEndian.Uint32(size[:]))))
+	if !ok {
+		return
+	}
+	meta := m.GetSnapshot().GetMetadata()
+	if err := t.node.ReceiveSnapshot(r.Body, meta.GetIndex(), meta.GetTerm()); err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	t.step(w, r, m)
 }
 
 // stop ends all sender goroutines.
@@ -245,25 +347,37 @@ func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxRecordSize))
+	if m, ok := t.message(w, io.LimitReader(r.Body, maxMessage)); ok {
+		t.step(w, r, m)
+	}
+}
+
+// message reads a message. It answers the request itself if the message is bad
+// or not welcome.
+func (t *transport) message(w http.ResponseWriter, r io.Reader) (*pb.Message, bool) {
+	b, err := io.ReadAll(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	m := &pb.Message{}
 	if err := proto.Unmarshal(b, m); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	if t.isDropped(m.GetFrom()) {
 		// The fault injector makes the link look dead to the sender too.
 		http.Error(w, "partitioned", http.StatusServiceUnavailable)
-		return
+		return nil, false
 	}
 	if t.node.IsRemoved(m.GetFrom()) {
 		http.Error(w, "member removed", http.StatusGone)
-		return
+		return nil, false
 	}
+	return m, true
+}
+
+func (t *transport) step(w http.ResponseWriter, r *http.Request, m *pb.Message) {
 	if err := t.node.Step(r.Context(), m); err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

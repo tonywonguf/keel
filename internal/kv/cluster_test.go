@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/tonywonguf/keel/internal/disk"
+	"github.com/tonywonguf/keel/internal/wal"
 )
 
 // testCluster runs n nodes on loopback ports in this process.
@@ -27,6 +30,7 @@ type testCluster struct {
 	dirs       map[uint64]string
 	snapEvery  uint64
 	hc         *http.Client
+	disks      map[uint64]*disk.Sim // set: members use these instead of dirs
 }
 
 const (
@@ -45,8 +49,14 @@ func listenLoopback(t testing.TB) net.Listener {
 
 func newTestCluster(t *testing.T, n int, snapEvery uint64) *testCluster {
 	t.Helper()
+	return newTestClusterOn(t, n, snapEvery, nil)
+}
+
+func newTestClusterOn(t *testing.T, n int, snapEvery uint64, disks map[uint64]*disk.Sim) *testCluster {
+	t.Helper()
 	c := &testCluster{
-		t: t, nodes: map[uint64]*Node{}, peers: map[uint64]string{},
+		disks: disks,
+		t:     t, nodes: map[uint64]*Node{}, peers: map[uint64]string{},
 		clientAddr: map[uint64]string{}, peerAddr: map[uint64]string{}, dirs: map[uint64]string{},
 		snapEvery: snapEvery,
 		hc:        &http.Client{Timeout: 3 * time.Second},
@@ -73,7 +83,13 @@ func (c *testCluster) config(id uint64, join bool) Config {
 	for k, v := range c.peers {
 		peers[k] = v
 	}
+	var fs disk.FS
+	segment := 0
+	if s := c.disks[id]; s != nil {
+		fs, segment = s, 256<<10
+	}
 	return Config{
+		fs: fs, segmentSize: segment,
 		ID: id, Peers: peers, Join: join, DataDir: c.dirs[id],
 		ClientAddr: c.clientAddr[id], PeerAddr: c.peerAddr[id],
 		SnapshotEvery: c.snapEvery, TickInterval: testTick, ElectionTick: testElection,
@@ -334,6 +350,14 @@ func TestLeaderKill(t *testing.T) {
 	}
 }
 
+func (c *testCluster) snapshotFiles(id uint64) []string {
+	names, err := filepath.Glob(filepath.Join(c.dirs[id], snapPrefix+"*"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return names
+}
+
 // TestRestartCatchUpWithSnapshot kills a follower, writes enough for the
 // leader to snapshot and compact past it, and restarts it: it must catch up
 // by snapshot transfer.
@@ -348,9 +372,8 @@ func TestRestartCatchUpWithSnapshot(t *testing.T) {
 	if first < 30 {
 		t.Fatalf("leader log not compacted: first index %d", first)
 	}
-	names, _ := snapNames(c.dirs[lead])
-	if len(names) == 0 {
-		t.Fatal("leader wrote no snapshot file")
+	if len(c.snapshotFiles(lead)) != 1 {
+		t.Fatalf("snapshot files of the leader: %v, want one", c.snapshotFiles(lead))
 	}
 	// One snapshot each 20 applied entries, not one for each entry.
 	applied := c.node(lead).Status().Applied
@@ -365,8 +388,8 @@ func TestRestartCatchUpWithSnapshot(t *testing.T) {
 			t.Fatalf("follower k%d = %q %v", i, v, ok)
 		}
 	}
-	if names, _ := snapNames(c.dirs[f]); len(names) == 0 {
-		t.Fatal("follower stored no snapshot")
+	if files := c.snapshotFiles(f); len(files) != 1 {
+		t.Fatalf("snapshot files of the follower: %v, want one", files)
 	}
 	// The follower can restart again from its own snapshot + WAL.
 	c.kill(f)
@@ -383,6 +406,83 @@ func TestRestartCatchUpWithSnapshot(t *testing.T) {
 	}
 	if testutil.ToFloat64(m.term) < 1 {
 		t.Fatal("term gauge is 0 after restart")
+	}
+}
+
+// A follower that was away must catch up also when the state is larger than
+// one raft message can be.
+func TestLargeSnapshotReachesFollower(t *testing.T) {
+	c := newTestCluster(t, 3, 20)
+	lead := c.waitLeader()
+	away := otherThan(c.live(), lead)
+	c.kill(away)
+	v := strings.Repeat("v", 1<<20-100)
+	ctx := ctxT(t, 60*time.Second)
+	for i := range 80 { // 80 MiB; a message can have 64 MiB
+		if err := c.client(lead).Put(ctx, fmt.Sprintf("big%d", i), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.restart(away)
+	c.waitApplied(away, c.node(lead).Status().Applied)
+	if got, ok := c.localValue(away, "big0"); !ok || got != v {
+		t.Errorf("big0 has %d bytes on the follower, want %d", len(got), len(v))
+	}
+}
+
+// A member must not start with an older state when its snapshot is damaged or
+// missing. The state of the snapshot was confirmed.
+func TestDamagedSnapshotStopsTheStart(t *testing.T) {
+	c := newTestCluster(t, 3, 20)
+	lead := c.waitLeader()
+	putN(t, c, lead, "k", 70)
+	f := otherThan(c.live(), lead)
+	c.waitApplied(f, c.node(lead).Status().Commit)
+	c.kill(f)
+	files := c.snapshotFiles(f)
+	if len(files) != 1 {
+		t.Fatalf("snapshot files: %v", files)
+	}
+	good, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]byte{}, good...)
+	bad[len(bad)/2] ^= 1
+	if err := os.WriteFile(files[0], bad, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start(c.config(f, false)); !errors.Is(err, wal.ErrDamaged) || !strings.Contains(err.Error(), filepath.Base(files[0])) {
+		t.Errorf("start with a damaged snapshot: %v", err)
+	}
+	if err := os.Remove(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start(c.config(f, false)); !errors.Is(err, wal.ErrDamaged) {
+		t.Errorf("start without the snapshot: %v", err)
+	}
+	if err := os.WriteFile(files[0], good, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	c.restart(f)
+	c.waitApplied(f, c.node(lead).Status().Commit)
+}
+
+// The members in a snapshot replace the ones that a member knew. Member 4 was
+// removed and added again while this member was away.
+func TestRestoreForgetsOldRemovals(t *testing.T) {
+	c := newTestCluster(t, 1, 1000)
+	n := c.node(c.waitLeader())
+	c.kill(n.ID()) // the loop owns this state while it runs
+	n.mu.Lock()
+	n.removedIDs[4], n.members[5] = true, "http://gone"
+	n.mu.Unlock()
+	n.setState(snapHeader{Index: 1000, Term: 2, Voters: []uint64{1, 4}, Members: map[uint64]string{1: "http://a", 4: "http://b"}, Removed: []uint64{5}}, nil)
+	if n.IsRemoved(4) || !n.IsRemoved(5) {
+		t.Errorf("removed: 4 %v, 5 %v, want false and true", n.IsRemoved(4), n.IsRemoved(5))
+	}
+	if len(n.members) != 2 {
+		t.Errorf("members = %v", n.members)
 	}
 }
 
@@ -592,6 +692,39 @@ func TestLeaderTransfer(t *testing.T) {
 	putN(t, c, newLead, "x", 3)
 }
 
+// With one follower dead the leader must hand over to the live one on a
+// graceful stop, also when the dead one had the complete log.
+func TestShutdownWithDeadFollower(t *testing.T) {
+	for _, dead := range []uint64{2, 3} {
+		for _, wait := range []time.Duration{0, 300 * time.Millisecond} {
+			t.Run(fmt.Sprintf("dead %d for %v", dead, wait), func(t *testing.T) {
+				// Simulated disks: this test is about time, and a real sync
+				// can take longer than the election timeout of the tests.
+				c := newTestClusterOn(t, 3, 1000, map[uint64]*disk.Sim{1: disk.NewSim(), 2: disk.NewSim(), 3: disk.NewSim()})
+				ctx := ctxT(t, 20*time.Second)
+				if lead := c.waitLeader(); lead != 1 {
+					if err := c.client(lead).TransferLeader(ctx, 1); err != nil {
+						t.Fatal(err)
+					}
+				}
+				putN(t, c, 1, "a", 3)
+				n, live := c.node(1), c.node(5-dead)
+				waitFor(t, "complete log on all members", func() bool { return c.node(dead).Status().Applied == n.Status().Applied })
+				c.kill(dead)
+				time.Sleep(wait)
+				stopped := make(chan error, 1)
+				go func() { stopped <- n.Shutdown(ctx) }()
+				// It leads only for a moment: with one of three members it
+				// loses the quorum again.
+				waitFor(t, "hand-off to the live member", func() bool { return live.Status().Leader == live.ID() })
+				if err := <-stopped; err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
 func TestStartErrors(t *testing.T) {
 	dir := t.TempDir()
 	tests := []struct {
@@ -607,13 +740,26 @@ func TestStartErrors(t *testing.T) {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
 	}
-	// A corrupt WAL stops the start.
-	bad := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bad, walFileName), []byte{5, 0, 0, 0, 1, 2, 3, 4, 9, 9, 9, 9, 9}, 0o640); err != nil {
-		t.Fatal(err)
+	cfg := func(files map[string]string) Config {
+		dir := t.TempDir()
+		for name, data := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o640); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return Config{ID: 1, DataDir: dir, Peers: map[uint64]string{1: "http://127.0.0.1:1"}, ClientAddr: "127.0.0.1:0", PeerAddr: "127.0.0.1:0"}
 	}
-	if _, err := Start(Config{ID: 1, DataDir: bad, Peers: map[uint64]string{1: "http://127.0.0.1:1"}, ClientAddr: "127.0.0.1:0", PeerAddr: "127.0.0.1:0"}); !errors.Is(err, ErrCRCMismatch) {
-		t.Errorf("corrupt wal: err = %v", err)
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  error
+	}{
+		"damaged log":                  {map[string]string{"wal-0000000000000001.seg": "some garbage"}, wal.ErrDamaged},
+		"snapshot without a log":       {map[string]string{snapName(5, 1): "x"}, wal.ErrDamaged},
+		"directory of the old version": {map[string]string{"wal.log": ""}, ErrInvalid},
+	} {
+		if _, err := Start(cfg(tc.files)); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
 	}
 	// A busy port fails the start and releases the WAL.
 	ln := listenLoopback(t)

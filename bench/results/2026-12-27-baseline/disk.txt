@@ -1,0 +1,14 @@
+files=1    4 KiB  append + fsync                       p50=5.716ms  p90=6.017ms  p99=6.282ms  max=10.411ms
+files=1    4 KiB  fallocate, overwrite + fdatasync     p50=5.59ms   p90=5.906ms  p99=6.061ms  max=6.443ms
+files=1    4 KiB  zero-filled, overwrite + fdatasync   p50=1.487ms  p90=1.835ms  p99=2.033ms  max=2.151ms
+files=1    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=1.462ms  p90=1.835ms  p99=2.058ms  max=6.43ms
+files=1    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=3.905ms  p90=4.276ms  p99=4.441ms  max=4.551ms
+files=1  128 KiB  append + fsync                       p50=5.755ms  p90=6.177ms  p99=10.983ms max=14.921ms
+files=1  128 KiB  zero-filled, overwrite + fdatasync   p50=1.433ms  p90=1.795ms  p99=1.984ms  max=2.092ms
+files=3    4 KiB  append + fsync                       p50=10.593ms p90=11.09ms  p99=11.573ms max=15.572ms
+files=3    4 KiB  fallocate, overwrite + fdatasync     p50=10.43ms  p90=10.959ms p99=11.503ms max=15.51ms
+files=3    4 KiB  zero-filled, overwrite + fdatasync   p50=2.5ms    p90=3.409ms  p99=4.191ms  max=5.25ms
+files=3    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=2.44ms   p90=3.574ms  p99=4.122ms  max=6.03ms
+files=3    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=3.895ms  p90=4.26ms   p99=4.808ms  max=8.839ms
+files=3  128 KiB  append + fsync                       p50=10.501ms p90=10.909ms p99=11.258ms max=11.932ms
+files=3  128 KiB  zero-filled, overwrite + fdatasync   p50=2.552ms  p90=3.542ms  p99=6.979ms  max=7.772ms

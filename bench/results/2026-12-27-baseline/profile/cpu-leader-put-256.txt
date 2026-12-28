@@ -1,0 +1,67 @@
+Type: cpu
+Time: 2026-12-27 16:16:54 EST
+Duration: 8s, Total samples = 13.32s (166.50%)
+Showing nodes accounting for 8.38s, 62.91% of 13.32s total
+Dropped 482 nodes (cum <= 0.07s)
+Showing top 60 nodes out of 202
+      flat  flat%   sum%        cum   cum%
+     0.02s  0.15%  0.15%      4.72s 35.44%  net/http.(*conn).serve
+     3.31s 24.85% 25.00%      3.31s 24.85%  internal/runtime/syscall/linux.Syscall6
+     0.02s  0.15% 25.15%      3.11s 23.35%  runtime.mcall
+         0     0% 25.15%      3.03s 22.75%  runtime.schedule
+         0     0% 25.15%      3.01s 22.60%  syscall.Syscall
+         0     0% 25.15%      2.94s 22.07%  runtime.park_m
+         0     0% 25.15%      2.93s 22.00%  internal/poll.ignoringEINTRIO (inline)
+     0.01s 0.075% 25.23%      2.90s 21.77%  syscall.RawSyscall6
+     0.08s   0.6% 25.83%      2.63s 19.74%  runtime.findRunnable
+     0.01s 0.075% 25.90%      2.40s 18.02%  bufio.(*Writer).Flush
+         0     0% 25.90%      2.35s 17.64%  internal/poll.(*FD).Write
+         0     0% 25.90%      2.34s 17.57%  syscall.Write (inline)
+         0     0% 25.90%      2.34s 17.57%  syscall.write
+         0     0% 25.90%      2.31s 17.34%  net.(*conn).Write
+         0     0% 25.90%      2.31s 17.34%  net.(*netFD).Write
+     0.01s 0.075% 25.98%      2.03s 15.24%  time.Now
+     2.02s 15.17% 41.14%      2.02s 15.17%  time.runtimeNow
+     1.96s 14.71% 55.86%      1.96s 14.71%  runtime.nanotime (inline)
+         0     0% 55.86%      1.88s 14.11%  net/http.(*response).finishRequest
+         0     0% 55.86%      1.48s 11.11%  net/http.(*persistConn).writeLoop
+         0     0% 55.86%      1.46s 10.96%  github.com/tonywonguf/keel/internal/kv.(*transport).run
+         0     0% 55.86%      1.44s 10.81%  github.com/tonywonguf/keel/internal/kv.(*transport).post
+         0     0% 55.86%      1.32s  9.91%  net/http.(*Client).Post
+         0     0% 55.86%      1.22s  9.16%  net/http.checkConnErrorWriter.Write
+         0     0% 55.86%      1.20s  9.01%  net/http.(*Client).Do (inline)
+     0.02s  0.15% 56.01%      1.20s  9.01%  net/http.(*Client).do
+     0.01s 0.075% 56.08%      1.10s  8.26%  net/http.persistConnWriter.Write
+         0     0% 56.08%      0.94s  7.06%  runtime.(*timers).check
+         0     0% 56.08%      0.91s  6.83%  net/http.(*Client).send
+         0     0% 56.08%      0.91s  6.83%  net/http.send
+         0     0% 56.08%      0.88s  6.61%  net/http.(*persistConn).readLoop
+         0     0% 56.08%      0.78s  5.86%  runtime.systemstack
+         0     0% 56.08%      0.76s  5.71%  net/http.(*conn).readRequest
+         0     0% 56.08%      0.76s  5.71%  net/http.serverHandler.ServeHTTP
+         0     0% 56.08%      0.73s  5.48%  github.com/tonywonguf/keel/internal/kv.(*Node).handleReady
+         0     0% 56.08%      0.73s  5.48%  github.com/tonywonguf/keel/internal/kv.(*Node).loop
+     0.01s 0.075% 56.16%      0.73s  5.48%  net.(*conn).Read
+     0.02s  0.15% 56.31%      0.71s  5.33%  net/http.(*ServeMux).ServeHTTP
+     0.03s  0.23% 56.53%      0.70s  5.26%  internal/poll.(*FD).Read
+         0     0% 56.53%      0.70s  5.26%  net.(*netFD).Read
+     0.67s  5.03% 61.56%      0.67s  5.03%  runtime.futex
+         0     0% 61.56%      0.65s  4.88%  net/http.(*Transport).RoundTrip
+         0     0% 61.56%      0.65s  4.88%  net/http.(*Transport).roundTrip
+         0     0% 61.56%      0.59s  4.43%  syscall.Read (inline)
+         0     0% 61.56%      0.59s  4.43%  syscall.read
+     0.02s  0.15% 61.71%      0.55s  4.13%  bufio.(*Reader).Peek
+         0     0% 61.71%      0.55s  4.13%  github.com/tonywonguf/keel/internal/kv.(*Node).maybeSnapshot
+         0     0% 61.71%      0.53s  3.98%  bufio.(*Reader).fill
+     0.01s 0.075% 61.79%      0.51s  3.83%  internal/poll.(*FD).SetReadDeadline (inline)
+     0.03s  0.23% 62.01%      0.51s  3.83%  internal/poll.setDeadlineImpl
+         0     0% 62.01%      0.51s  3.83%  net.(*conn).SetReadDeadline
+         0     0% 62.01%      0.51s  3.83%  net.(*netFD).SetReadDeadline (inline)
+     0.01s 0.075% 62.09%      0.51s  3.83%  runtime.stopm
+     0.03s  0.23% 62.31%      0.49s  3.68%  runtime.mallocgc
+     0.04s   0.3% 62.61%      0.49s  3.68%  runtime.netpoll
+     0.03s  0.23% 62.84%      0.44s  3.30%  runtime.futexsleep
+         0     0% 62.84%      0.44s  3.30%  runtime.mPark (inline)
+         0     0% 62.84%      0.44s  3.30%  runtime.notesleep
+     0.01s 0.075% 62.91%      0.43s  3.23%  internal/runtime/syscall/linux.EpollWait
+         0     0% 62.91%      0.41s  3.08%  github.com/tonywonguf/keel/internal/kv.(*transport).ServeHTTP

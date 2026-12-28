@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.etcd.io/raft/v3"
-	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 func TestStateMachineApply(t *testing.T) {
@@ -44,40 +43,6 @@ func TestStateMachineApply(t *testing.T) {
 				t.Errorf("map = %v, want %v", sm.data, tc.wantMap)
 			}
 		})
-	}
-}
-
-func TestSnapshotDataRoundTrip(t *testing.T) {
-	kv := map[string]string{"a": "1", "b/c": "2"}
-	peers := map[uint64]string{1: "http://a:2380", 4: "http://d:2380"}
-	b, err := encodeSnapshot(kv, peers, map[uint64]bool{5: true, 2: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := decodeSnapshot(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !maps.Equal(d.KV, kv) || !maps.Equal(d.Peers, peers) || len(d.Removed) != 2 || d.Removed[0] != 2 || d.Removed[1] != 5 {
-		t.Fatalf("round trip = %+v", d)
-	}
-	d, err = decodeSnapshot(nil)
-	if err != nil || d.KV == nil || d.Peers == nil {
-		t.Fatalf("empty = %+v, %v", d, err)
-	}
-	d, err = decodeSnapshot([]byte(`{}`))
-	if err != nil || d.KV == nil || d.Peers == nil {
-		t.Fatalf("{} = %+v, %v", d, err)
-	}
-	if _, err := decodeSnapshot([]byte("not json")); err == nil {
-		t.Fatal("want error for bad data")
-	}
-	sm := newStateMachine()
-	sm.data["x"] = "y"
-	c := sm.clone()
-	c["x"] = "z"
-	if sm.data["x"] != "y" {
-		t.Fatal("clone shares the map")
 	}
 }
 
@@ -151,26 +116,5 @@ func TestCtxErr(t *testing.T) {
 	close(n.stopc)
 	if got := n.ctxErr(live, other); got != ErrStopped {
 		t.Fatalf("stopped node: got %v", got)
-	}
-}
-
-// TestStoredEntries: the entries in raft storage that a WAL rewrite keeps,
-// also when there is exactly one.
-func TestStoredEntries(t *testing.T) {
-	n := &Node{storage: raft.NewMemoryStorage()}
-	if ents, err := n.storedEntries(); err != nil || len(ents) != 0 {
-		t.Fatalf("empty storage: %v %v", ents, err)
-	}
-	if err := n.storage.Append([]*pb.Entry{ent(1, 1, "a")}); err != nil {
-		t.Fatal(err)
-	}
-	if ents, err := n.storedEntries(); err != nil || len(ents) != 1 || ents[0].GetIndex() != 1 {
-		t.Fatalf("one entry: %v %v", ents, err)
-	}
-	if err := n.storage.Append([]*pb.Entry{ent(2, 1, "b"), ent(3, 1, "c")}); err != nil {
-		t.Fatal(err)
-	}
-	if ents, err := n.storedEntries(); err != nil || len(ents) != 3 {
-		t.Fatalf("three entries: %v %v", ents, err)
 	}
 }

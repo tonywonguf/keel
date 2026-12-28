@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -28,6 +30,9 @@ type fakeStepper struct {
 	removedIDs  map[uint64]bool
 	markRemoved int
 	stepErr     error
+	file        []byte // of the snapshot
+	received    []string
+	receiveErr  error
 }
 
 func (f *fakeStepper) Step(_ context.Context, m *pb.Message) error {
@@ -35,6 +40,19 @@ func (f *fakeStepper) Step(_ context.Context, m *pb.Message) error {
 	defer f.mu.Unlock()
 	f.stepped = append(f.stepped, m)
 	return f.stepErr
+}
+func (f *fakeStepper) OpenSnapshot(index, term uint64) (io.ReadCloser, error) {
+	if f.file == nil {
+		return nil, errors.New("no such snapshot")
+	}
+	return io.NopCloser(bytes.NewReader(f.file)), nil
+}
+func (f *fakeStepper) ReceiveSnapshot(r io.Reader, index, term uint64) error {
+	b, err := io.ReadAll(r)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.received = append(f.received, fmt.Sprintf("%d/%d %s", index, term, b))
+	return errors.Join(err, f.receiveErr)
 }
 func (f *fakeStepper) ReportUnreachable(id uint64) {
 	f.mu.Lock()
@@ -94,7 +112,7 @@ func TestTransportReportsSnapshotResults(t *testing.T) {
 	var mu sync.Mutex
 	code := http.StatusNoContent
 	srv := peerServer(t, &code, &mu)
-	node := &fakeStepper{}
+	node := &fakeStepper{file: []byte("content")}
 	tr := newTransport(1, node)
 	defer tr.stop()
 	tr.addPeer(2, srv.URL)
@@ -137,6 +155,100 @@ func TestTransportReportsSnapshotResults(t *testing.T) {
 	mu.Unlock()
 	tr.send([]*pb.Message{msg(pb.MsgApp, 1, 2)})
 	waitFor(t, "mark removed", func() bool { _, _, n := node.state(); return n == 1 })
+}
+
+// A snapshot goes as a file. The follower steps the message only after the
+// file is stored, and the leader hears of each failure.
+func TestTransportSendsSnapshotFile(t *testing.T) {
+	recv := &fakeStepper{removedIDs: map[uint64]bool{3: true}}
+	in := newTransport(2, recv)
+	defer in.stop()
+	srv := httptest.NewServer(http.HandlerFunc(in.serveSnapshot))
+	defer srv.Close()
+	snap := func(from uint64) *pb.Message {
+		m := msg(pb.MsgSnap, from, 2)
+		m.Snapshot = testHeader(7).raftSnapshot()
+		return m
+	}
+	send := func(from uint64, node *fakeStepper) snapReport {
+		t.Helper()
+		out := newTransport(from, node)
+		defer out.stop()
+		out.addPeer(2, srv.URL)
+		out.send([]*pb.Message{snap(from)})
+		waitFor(t, "a report", func() bool { _, s, _ := node.state(); return len(s) == 1 })
+		_, s, _ := node.state()
+		return s[0]
+	}
+	file := bytes.Repeat([]byte("x"), 1<<20)
+	if r := send(1, &fakeStepper{file: file}); r != (snapReport{2, false}) {
+		t.Errorf("report = %v", r)
+	}
+	if len(recv.received) != 1 || recv.received[0] != "7/3 "+string(file) || len(recv.stepped) != 1 || recv.stepped[0].GetType() != pb.MsgSnap {
+		t.Fatalf("received %d files, stepped %v", len(recv.received), recv.stepped)
+	}
+	if r := send(1, &fakeStepper{}); !r.failed {
+		t.Error("a missing file was reported as sent")
+	}
+	removed := &fakeStepper{file: file}
+	if r := send(3, removed); !r.failed || removed.markRemoved != 1 {
+		t.Errorf("removed member: report %v, marked %d times", r, removed.markRemoved)
+	}
+	in.partition([]uint64{1})
+	if r := send(1, &fakeStepper{file: file}); !r.failed {
+		t.Error("a snapshot went through a partition")
+	}
+	in.heal()
+	recv.receiveErr = errSnapshot
+	if r := send(1, &fakeStepper{file: file}); !r.failed {
+		t.Error("a refused file was reported as sent")
+	}
+	if len(recv.stepped) != 1 {
+		t.Errorf("raft saw %d messages, want only the one with a stored file", len(recv.stepped))
+	}
+	for name, body := range map[string][]byte{"short": {1, 0}, "too long": {0xff, 0xff, 0xff, 0xff}, "bad message": {1, 0, 0, 0, 0xff}} {
+		rec := httptest.NewRecorder()
+		in.serveSnapshot(rec, httptest.NewRequest("POST", snapshotPath, bytesReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+}
+
+// A running transfer must not stop the heartbeats to the same peer, and stop
+// must end it.
+func TestTransportSnapshotDoesNotBlockHeartbeats(t *testing.T) {
+	block, got := make(chan struct{}), make(chan string, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.URL.Path
+		if r.URL.Path == snapshotPath {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-block
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	defer close(block)
+	node := &fakeStepper{file: []byte("x")}
+	tr := newTransport(1, node)
+	tr.addPeer(2, srv.URL)
+	tr.send([]*pb.Message{msg(pb.MsgSnap, 1, 2)})
+	if p := <-got; p != snapshotPath {
+		t.Fatalf("first request to %s", p)
+	}
+	tr.send([]*pb.Message{msg(pb.MsgHeartbeat, 1, 2)})
+	select {
+	case p := <-got:
+		if p != raftPath {
+			t.Fatalf("second request to %s", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the heartbeat waits for the snapshot")
+	}
+	tr.stop()
+	if _, s, _ := node.state(); len(s) != 1 || !s[0].failed {
+		t.Errorf("reports after stop = %v", s)
+	}
 }
 
 func TestTransportFailsUnknownAndDroppedPeers(t *testing.T) {

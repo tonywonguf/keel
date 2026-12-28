@@ -264,6 +264,30 @@ func TestScaleDownMovesLeadershipFirst(t *testing.T) {
 	}
 }
 
+// A pod that never becomes ready must not block the way back to the old size.
+// All other members must be healthy, so the smaller cluster has its majority.
+func TestScaleUpCanBeTakenBack(t *testing.T) {
+	h := settledHarness(t, 5)
+	h.kv.set(func(f *fakeKV) { f.up[5] = false; f.up[2] = false })
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 3 })
+	h.mustReconcile()
+	if got := h.log.all(); len(got) != 0 {
+		t.Fatalf("acted with a second member down: %v", got)
+	}
+	h.kv.set(func(f *fakeKV) { f.up[2] = true })
+	h.converge(40)
+	if got := h.log.all(); !slices.Equal(got, []string{"remove 5", "remove 4"}) {
+		t.Fatalf("events %v, want remove 5, remove 4", got)
+	}
+	// The wish for more members does not remove anybody.
+	h.kv.set(func(f *fakeKV) { f.up[3] = false })
+	h.updateSpec(func(kc *keelv1.KVCluster) { kc.Spec.Replicas = 5 })
+	h.mustReconcile()
+	if got := h.log.all(); len(got) != 2 {
+		t.Fatalf("acted with a member down: %v", got)
+	}
+}
+
 func TestRollingUpgradeFollowersFirstLeaderLast(t *testing.T) {
 	h := settledHarness(t, 3)
 	h.kv.set(func(f *fakeKV) { f.leader = 2; f.term++ })

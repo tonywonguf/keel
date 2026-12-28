@@ -1,6 +1,6 @@
 # Mutation testing
 
-Date: 2026-12-10. Procedure: the `mutation-testing` skill. Tool: gremlins
+First run: 2026-12-10. Procedure: the `mutation-testing` skill. Tool: gremlins
 (the `dev` build in `~/go/bin`, the same build that the ferry repo used).
 Scope: the Go files of `internal/kv`, `internal/controller` and
 `internal/kvclient`, test files excluded. A second run also covers the new
@@ -8,8 +8,8 @@ packages `internal/history` and `internal/e2e`.
 
 Each run used a scratch `HOME`, `GOCACHE`, `GOPATH` and `TMPDIR`,
 `nice -n 19`, 2 workers with 2 CPUs each, and `memcap --mem 4G`. The scratch
-folders were on disk under `~/.cache/keel-mut`, not under `/tmp`: `/tmp` on
-the build machine has a small tmpfs there with a user quota, and the first try failed
+folders were on disk under `~/.cache/keel-mut` and not under `/tmp`. On the
+build machine `/tmp` is a small tmpfs with a quota, and the first try failed
 there with "disk quota exceeded" while it built the Kubernetes packages.
 `GOMODCACHE` pointed to the existing module cache (read only in practice),
 so that the run did not download every module again. The runs used
@@ -28,7 +28,34 @@ KUBEBUILDER_ASSETS=$PWD/bin/k8s/1.37.0-linux-amd64 \
 Efficacy is killed / (killed + lived). Not covered and not viable mutants
 do not count.
 
-## Results
+## Run of 2026-12-27: log, snapshots, load tool
+
+New packages and the new snapshot file, same tool and rules, 5 workers, real
+home hidden. `internal/kv/node.go` and `transport.go` were not run again: the
+next change replaces them.
+
+| Files | Killed | Lived | Timed out | Efficacy |
+|---|---|---|---|---|
+| `internal/disk` | 63 | 15 | 0 | 80.8% |
+| `internal/wal` | 172 | 9 | 5 | 95.0% |
+| `internal/kv/snapshot.go` | 64 | 10 | 0 | 86.5% |
+
+- `internal/wal`: a first run (81.9%) showed that no test checked why a start
+  refuses a log. The new table tests in `frame_test.go` and the error texts in
+  `TestDamagedFiles` found a real mistake: an empty oldest segment in front of
+  other segments was accepted. One of the 9 survivors was a gap (a segment
+  with no entries could be deleted) and has a test now
+  (`TestSegmentWithoutEntriesStays`). The other 8 are equivalent: they compare
+  an empty rest, write the same bytes again, or prepare a segment of the same
+  size again.
+- `internal/kv/snapshot.go`: 5 survivors were gaps (lengths inside a block with
+  a good checksum) and have tests now (`TestCutString`,
+  `TestSnapshotForgedBlocks`). The others are sizes of buffers and limits.
+- `internal/disk`: 11 survivors are in the simulated disk (growth of buffers,
+  the coin that keeps a sector) and 4 in error paths of the real one that need
+  a broken disk (a short read with `O_DIRECT`, a failed close).
+
+## Results of 2026-12-10
 
 Run 1 is the code before the triage. Runs 2 to 4 are after new tests. Each
 row is the last run of that package.
@@ -156,8 +183,8 @@ Survivors by class: 25 equivalent, 21 tuning value, 1 gap, 2 gap that is not tes
 | `workload.go:109:21` | CONDITIONALS_BOUNDARY | equivalent | a pause of 0 returns at once. |
 
 The two "gap, not testable here" survivors and the fsync of the snapshot
-files need a file layer that can drop writes that were not synced. That is
-a follow-up. Until then, only a code review checks the fsync calls.
+files need a file layer that can drop writes that were not synced. The
+simulated disk of 2026-12-27 is that layer.
 
 The line numbers are those of the commit in the table. Commit e27e5a1
 (after run 4) adds 6 lines to `internal/kv/node.go` near line 237, so the

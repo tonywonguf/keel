@@ -1,13 +1,14 @@
 // Package kv is a replicated key-value store on go.etcd.io/raft/v3.
 //
 // A node keeps the raft log in memory (raft.MemoryStorage) and on disk in a
-// write-ahead log plus snapshot files. Writes go through raft proposals;
+// write-ahead log (package wal) plus snapshot files. Writes go through raft proposals;
 // reads use raft ReadIndex, so every read is linearizable. A follower does
 // not redirect clients: raft forwards its proposals and read-index requests to
 // the leader, and the follower answers when it has applied the result.
 package kv
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -15,19 +16,24 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/tonywonguf/keel/internal/disk"
+	"github.com/tonywonguf/keel/internal/wal"
 )
 
 // Errors returned by Node methods. The HTTP layer maps them to status codes.
@@ -74,6 +80,11 @@ type Config struct {
 	// it to an immediate exit with --allow-crash; tests use it to crash a
 	// leader without the graceful leadership hand-off of SIGTERM.
 	Crash func()
+
+	// fs replaces DataDir in tests that cut the power. They use small log
+	// segments, because the simulated disk is in memory.
+	fs          disk.FS
+	segmentSize int
 }
 
 func (c *Config) setDefaults() {
@@ -130,14 +141,17 @@ type Node struct {
 	cfg     Config
 	raft    raft.Node
 	storage *raft.MemoryStorage
-	wal     *WAL
+	wal     *wal.Log
+	snaps   *snapshots
 	tr      *transport
 	m       *metrics
 
 	// Owned by the raft loop goroutine.
-	hs        *pb.HardState
+	hs        *pb.HardState // the newest one
 	confState *pb.ConfState
 	snapIndex uint64
+	snapSize  int64 // bytes of the newest snapshot file
+	logSize   int64 // bytes of the entries since then
 
 	mu         sync.RWMutex
 	sm         *stateMachine
@@ -179,7 +193,18 @@ func Start(cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("%w: peers must include this node (id %d)", ErrInvalid, cfg.ID)
 	}
 
-	w, st, err := OpenWAL(cfg.DataDir)
+	fs := cfg.fs
+	if fs == nil {
+		var err error
+		if fs, err = disk.OS(cfg.DataDir); err != nil {
+			return nil, err
+		}
+	}
+	snaps := &snapshots{fs: fs}
+	if err := checkDataDir(fs); err != nil {
+		return nil, err
+	}
+	w, st, err := wal.Open(fs, wal.Options{SegmentSize: cfg.segmentSize})
 	if err != nil {
 		return nil, err
 	}
@@ -187,11 +212,11 @@ func Start(cfg Config) (*Node, error) {
 		cfg:        cfg,
 		storage:    raft.NewMemoryStorage(),
 		wal:        w,
+		snaps:      snaps,
 		m:          newMetrics(cfg.ProcessMetrics),
-		hs:         proto.Clone(st.HardState).(*pb.HardState),
 		confState:  &pb.ConfState{},
 		sm:         newStateMachine(),
-		members:    map[uint64]string{},
+		members:    maps.Clone(cfg.Peers),
 		removedIDs: map[uint64]bool{},
 		appliedCh:  make(chan struct{}),
 		waiters:    map[uint64]chan applyResult{},
@@ -199,38 +224,8 @@ func Start(cfg Config) (*Node, error) {
 		stopc:      make(chan struct{}),
 		loopDone:   make(chan struct{}),
 	}
-	for id, u := range cfg.Peers {
-		n.members[id] = u
-	}
-	if st.Snapshot != nil {
-		if err := n.storage.ApplySnapshot(st.Snapshot); err != nil {
-			_ = w.Close()
-			return nil, err
-		}
-		d, err := decodeSnapshot(st.Snapshot.GetData())
-		if err != nil {
-			_ = w.Close()
-			return nil, err
-		}
-		n.sm.data = d.KV
-		for id, u := range d.Peers {
-			n.members[id] = u
-		}
-		for _, id := range d.Removed {
-			n.removedIDs[id] = true
-			delete(n.members, id)
-		}
-		n.applied = st.Snapshot.GetMetadata().GetIndex()
-		n.snapIndex = n.applied
-		n.confState = proto.Clone(pb.EnsureConfState(st.Snapshot.GetMetadata().GetConfState())).(*pb.ConfState)
-	}
-	if err := n.storage.SetHardState(proto.Clone(st.HardState).(*pb.HardState)); err != nil {
-		_ = w.Close()
-		return nil, err
-	}
-	if err := n.storage.Append(st.Entries); err != nil {
-		_ = w.Close()
-		return nil, err
+	if err := n.recover(st); err != nil {
+		return nil, errors.Join(err, w.Close())
 	}
 	n.term.Store(st.HardState.GetTerm())
 	n.commit.Store(st.HardState.GetCommit())
@@ -286,6 +281,69 @@ func Start(cfg Config) (*Node, error) {
 	return n, nil
 }
 
+// checkDataDir refuses a directory that this version cannot read completely.
+func checkDataDir(fs disk.FS) error {
+	names, err := fs.List()
+	if err != nil {
+		return err
+	}
+	hasLog := slices.ContainsFunc(names, func(s string) bool { return strings.HasPrefix(s, "wal-") })
+	for _, name := range names {
+		if name == "wal.log" {
+			return fmt.Errorf("%w: the data directory is from an old version of keel", ErrInvalid)
+		}
+		if !hasLog && strings.HasSuffix(name, snapSuffix) {
+			return fmt.Errorf("%w: there is a snapshot and no log", wal.ErrDamaged)
+		}
+	}
+	return nil
+}
+
+// recover fills the storage and the map from what the log has.
+func (n *Node) recover(st wal.State) error {
+	if st.Mark.Index > 0 {
+		h, data, err := n.snaps.load(st.Mark)
+		if err != nil {
+			return err
+		}
+		if err := n.storage.ApplySnapshot(h.raftSnapshot()); err != nil {
+			return err
+		}
+		n.setState(h, data)
+	}
+	if err := n.snaps.clean(st.Mark, true); err != nil {
+		return err
+	}
+	n.hs = proto.Clone(st.HardState).(*pb.HardState)
+	if err := n.storage.SetHardState(st.HardState); err != nil {
+		return err
+	}
+	return n.storage.Append(st.Entries)
+}
+
+// setState replaces the map and the members with those of a snapshot. Only
+// the snapshot counts: a member that was removed and added again must not stay
+// marked as removed.
+func (n *Node) setState(h snapHeader, data map[string]string) {
+	n.confState = h.raftSnapshot().GetMetadata().GetConfState()
+	n.snapIndex, n.logSize = h.Index, 0
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.sm.data = data
+	n.members = maps.Clone(h.Members)
+	if n.members == nil {
+		n.members = map[uint64]string{}
+	}
+	n.removedIDs = map[uint64]bool{}
+	for _, id := range h.Removed {
+		n.removedIDs[id] = true
+	}
+	if n.removedIDs[n.cfg.ID] {
+		n.removed.Store(true)
+	}
+	n.setAppliedLocked(h.Index)
+}
+
 func (n *Node) listen() error {
 	var err error
 	n.peerLn = n.cfg.PeerListener
@@ -303,6 +361,7 @@ func (n *Node) listen() error {
 	}
 	peerMux := http.NewServeMux()
 	peerMux.Handle(raftPath, n.tr)
+	peerMux.HandleFunc(snapshotPath, n.tr.serveSnapshot)
 	n.peerSrv = &http.Server{Handler: peerMux, ReadHeaderTimeout: 5 * time.Second}
 	n.clientSrv = &http.Server{Handler: newHandler(n, n.m, n.cfg.Crash), ReadHeaderTimeout: 5 * time.Second}
 	n.serveGroup.Add(2)
@@ -364,49 +423,53 @@ func (n *Node) handleReady(rd raft.Ready) error {
 			n.m.isLeader.Set(0)
 		}
 	}
-	if !raft.IsEmptyHardState(rd.HardState) {
-		n.hs = proto.Clone(rd.HardState).(*pb.HardState)
-	}
 
 	// 1. Persist, then 2. send. Raft requires the HardState and entries to be
 	// durable before messages that depend on them leave the node.
+	if !raft.IsEmptyHardState(rd.HardState) {
+		n.hs = proto.Clone(rd.HardState).(*pb.HardState)
+	}
+	save := wal.Save{State: n.hs, Entries: rd.Entries}
+	var (
+		received snapHeader
+		data     map[string]string
+	)
 	if !raft.IsEmptySnap(rd.Snapshot) {
-		if err := saveSnapshotFile(n.cfg.DataDir, rd.Snapshot); err != nil {
-			return fmt.Errorf("save snapshot: %w", err)
-		}
-		if err := n.storage.ApplySnapshot(rd.Snapshot); err != nil {
-			return fmt.Errorf("apply snapshot to storage: %w", err)
-		}
-		if err := n.storage.Append(rd.Entries); err != nil {
+		// The file is complete and durable: the transport checked it before
+		// raft saw the message.
+		m := wal.Mark{Index: rd.Snapshot.GetMetadata().GetIndex(), Term: rd.Snapshot.GetMetadata().GetTerm(), Received: true}
+		var err error
+		if received, data, err = n.snaps.load(m); err != nil {
 			return err
 		}
-		if err := n.storage.SetHardState(proto.Clone(n.hs).(*pb.HardState)); err != nil {
-			return err
-		}
-		ents, err := n.storedEntries()
-		if err != nil {
-			return err
-		}
-		if err := n.wal.Rewrite(n.hs, ents); err != nil {
-			return fmt.Errorf("rewrite wal: %w", err)
-		}
-		if err := n.restoreSnapshot(rd.Snapshot); err != nil {
-			return err
-		}
-	} else {
-		if err := n.wal.Save(rd.HardState, rd.Entries, rd.MustSync); err != nil {
-			return fmt.Errorf("wal save: %w", err)
-		}
-		if !raft.IsEmptyHardState(rd.HardState) {
-			if err := n.storage.SetHardState(proto.Clone(rd.HardState).(*pb.HardState)); err != nil {
-				return err
-			}
-		}
-		if err := n.storage.Append(rd.Entries); err != nil {
+		save.Mark = &m
+	}
+	if rd.MustSync || save.Mark != nil {
+		if err := n.wal.Save(save); err != nil {
 			return err
 		}
 	}
+	if save.Mark != nil {
+		if err := n.storage.ApplySnapshot(received.raftSnapshot()); err != nil {
+			return fmt.Errorf("apply snapshot to storage: %w", err)
+		}
+		n.setState(received, data)
+		n.updatePeers(received.Members)
+		if err := n.snaps.clean(*save.Mark, false); err != nil {
+			return err
+		}
+		n.m.snapshots.Inc()
+	}
+	if err := n.storage.Append(rd.Entries); err != nil {
+		return err
+	}
+	for _, e := range rd.Entries {
+		n.logSize += int64(len(e.GetData()))
+	}
 	if !raft.IsEmptyHardState(rd.HardState) {
+		if err := n.storage.SetHardState(rd.HardState); err != nil {
+			return err
+		}
 		n.term.Store(n.hs.GetTerm())
 		n.commit.Store(n.hs.GetCommit())
 		n.m.term.Set(float64(n.hs.GetTerm()))
@@ -431,49 +494,16 @@ func (n *Node) handleReady(rd raft.Ready) error {
 	return n.maybeSnapshot()
 }
 
-// storedEntries returns every entry in MemoryStorage after its snapshot.
-func (n *Node) storedEntries() ([]*pb.Entry, error) {
-	first, err := n.storage.FirstIndex()
-	if err != nil {
-		return nil, err
-	}
-	last, err := n.storage.LastIndex()
-	if err != nil {
-		return nil, err
-	}
-	if last < first {
-		return nil, nil
-	}
-	return n.storage.Entries(first, last+1, math.MaxUint64)
-}
-
-func (n *Node) restoreSnapshot(snap *pb.Snapshot) error {
-	d, err := decodeSnapshot(snap.GetData())
-	if err != nil {
-		return err
-	}
-	idx := snap.GetMetadata().GetIndex()
-	n.confState = proto.Clone(pb.EnsureConfState(snap.GetMetadata().GetConfState())).(*pb.ConfState)
-	n.snapIndex = idx
-	n.mu.Lock()
-	n.sm.data = d.KV
-	for id, u := range d.Peers {
-		n.members[id] = u
-	}
-	for _, id := range d.Removed {
-		n.removedIDs[id] = true
-		delete(n.members, id)
-		if id == n.cfg.ID {
-			n.removed.Store(true)
+// updatePeers makes the transport talk to exactly these members.
+func (n *Node) updatePeers(members map[uint64]string) {
+	for id := range n.tr.peerURLs() {
+		if _, ok := members[id]; !ok {
+			n.tr.removePeer(id)
 		}
 	}
-	n.setAppliedLocked(idx)
-	n.mu.Unlock()
-	for id, u := range d.Peers {
+	for id, u := range members {
 		n.tr.addPeer(id, u)
 	}
-	n.m.snapshots.Inc()
-	return nil
 }
 
 func (n *Node) setAppliedLocked(idx uint64) {
@@ -563,48 +593,53 @@ func (n *Node) applyConfChange(cc *pb.ConfChange) {
 	n.notify(cx.ReqID, applyResult{OK: true})
 }
 
+// maybeSnapshot writes a snapshot when enough entries were applied and the log
+// is at least as large as the last snapshot. The second rule keeps the cost of
+// snapshots in proportion to the writes for any size of the state.
 func (n *Node) maybeSnapshot() error {
 	n.mu.RLock()
 	applied := n.applied
 	n.mu.RUnlock()
-	if applied <= n.snapIndex || applied-n.snapIndex < n.cfg.SnapshotEvery {
+	if applied < n.snapIndex+n.cfg.SnapshotEvery || n.logSize < n.snapSize {
 		return nil
 	}
-	n.mu.RLock()
-	data, err := encodeSnapshot(n.sm.data, n.members, n.removedIDs)
-	n.mu.RUnlock()
+	term, err := n.storage.Term(applied)
 	if err != nil {
 		return err
 	}
-	snap, err := n.storage.CreateSnapshot(applied, n.confState, data)
-	if err != nil {
-		return fmt.Errorf("create snapshot: %w", err)
+	h := snapHeader{Index: applied, Term: term, Voters: n.confState.GetVoters(), Learner: n.confState.GetLearners()}
+	n.mu.RLock()
+	h.Members, h.Removed = maps.Clone(n.members), slices.Sorted(maps.Keys(n.removedIDs))
+	n.mu.RUnlock()
+	// Only this goroutine changes the map, so it can be read without the lock.
+	size, err := n.snaps.save(h, n.sm.data)
+	if errors.Is(err, syscall.ENOSPC) {
+		n.cfg.Logger.Printf("kv: node %d: no space for a snapshot", n.cfg.ID)
+		n.logSize = 0 // try again after as many bytes as the last one has
+		return nil
 	}
-	if err := saveSnapshotFile(n.cfg.DataDir, snap); err != nil {
+	if err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
 	}
-	// Keep a tail of entries so a follower that lags a little can catch up
-	// from the log instead of a full snapshot.
-	keep := n.cfg.SnapshotEvery / 2
-	if applied > keep {
-		compact := applied - keep
-		first, _ := n.storage.FirstIndex()
-		if compact >= first {
-			if err := n.storage.Compact(compact); err != nil {
+	// The file is durable. From this mark on the log starts at the snapshot.
+	if err := n.wal.Save(wal.Save{Mark: h.mark(false)}); err != nil {
+		return err
+	}
+	if _, err := n.storage.CreateSnapshot(applied, n.confState, nil); err != nil {
+		return fmt.Errorf("create snapshot: %w", err)
+	}
+	// Keep a tail of entries in memory, so that a follower that lags a little
+	// can catch up from the log instead of a full snapshot.
+	if keep := n.cfg.SnapshotEvery / 2; applied > keep {
+		if first, _ := n.storage.FirstIndex(); applied-keep >= first {
+			if err := n.storage.Compact(applied - keep); err != nil {
 				return fmt.Errorf("compact: %w", err)
 			}
 		}
 	}
-	ents, err := n.storedEntries()
-	if err != nil {
-		return err
-	}
-	if err := n.wal.Rewrite(n.hs, ents); err != nil {
-		return fmt.Errorf("rewrite wal: %w", err)
-	}
-	n.snapIndex = applied
+	n.snapIndex, n.snapSize, n.logSize = applied, size, 0
 	n.m.snapshots.Inc()
-	return nil
+	return n.snaps.clean(*h.mark(false), false)
 }
 
 func (n *Node) register() (uint64, chan applyResult) {
@@ -937,6 +972,16 @@ func (n *Node) Heal() { n.tr.heal() }
 // Step implements stepper for the transport.
 func (n *Node) Step(ctx context.Context, m *pb.Message) error { return n.raft.Step(ctx, m) }
 
+// OpenSnapshot implements stepper.
+func (n *Node) OpenSnapshot(index, term uint64) (io.ReadCloser, error) {
+	return n.snaps.fs.Open(snapName(index, term))
+}
+
+// ReceiveSnapshot implements stepper.
+func (n *Node) ReceiveSnapshot(r io.Reader, index, term uint64) error {
+	return n.snaps.receive(r, index, term)
+}
+
 // ReportUnreachable implements stepper.
 func (n *Node) ReportUnreachable(id uint64) { n.raft.ReportUnreachable(id) }
 
@@ -964,24 +1009,42 @@ func (n *Node) ReportSnapshot(id uint64, failed bool) {
 }
 
 // Shutdown is a graceful stop: if this node leads, it first hands leadership
-// to the most caught-up other voter (bounded by ctx), then stops.
+// to another voter (bounded by ctx), then stops.
 func (n *Node) Shutdown(ctx context.Context) error {
 	if n.lead.Load() == n.cfg.ID {
-		rs := n.raft.Status()
-		var best uint64
-		var bestMatch uint64
-		for id, pr := range rs.Progress {
-			if id != n.cfg.ID && pr.Match >= bestMatch && !pr.IsLearner {
-				best, bestMatch = id, pr.Match
-			}
-		}
-		if best != 0 {
-			tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			_ = n.TransferLeader(tctx, best)
+		for _, id := range n.successors() {
+			// Raft gives up a transfer after an election timeout too.
+			tctx, cancel := context.WithTimeout(ctx, time.Duration(n.cfg.ElectionTick)*n.cfg.TickInterval)
+			err := n.TransferLeader(tctx, id)
 			cancel()
+			if err == nil {
+				break
+			}
 		}
 	}
 	return n.Stop()
+}
+
+// successors returns the other voters: those that answered the last message
+// come first, and among them the one with the longest log.
+func (n *Node) successors() []uint64 {
+	progress := n.raft.Status().Progress
+	var ids []uint64
+	for id, pr := range progress {
+		if id != n.cfg.ID && !pr.IsLearner {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b uint64) int {
+		if ra, rb := n.tr.reachable(a), n.tr.reachable(b); ra != rb {
+			if ra {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(progress[b].Match, progress[a].Match)
+	})
+	return ids
 }
 
 // Stop stops the node at once: it closes both servers, stops the raft loop
