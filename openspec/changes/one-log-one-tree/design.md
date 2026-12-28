@@ -57,6 +57,15 @@ The read joins the next leadership check. When the member has applied the index 
 
 A merge ends with the same mark. So flush, merge and log compaction are one atomic step each, and the log is the only file that ever changes. One flush and one merge can run at the same time, because a merge of level 0 takes seconds and the next table in memory can be full before its end. Their marks go into the log one after the other, and each list of files starts from the one before.
 
+**The log has the first right to the disk.** The disk answers its syncs in order. So a job that syncs a large file holds up the log. Each large file, a new segment too, is synced in steps of 512 KiB. Before, a segment had one sync of 16 MiB. With 256 clients on a GitHub runner the p99 of a write went from 69 to 23 ms by this one change. The loop itself does not wait for the disk, except to read the old value of a compare-and-swap: a goroutine deletes the old files.
+
+**A write pays for the merges that it causes.** Each byte is written again up to 20 times by merges. So clients can write faster than the merges can follow. The first version of this design stopped all writes at 12 tables in level 0. Level 0 also went before all other levels, so level 1 grew without a limit, and each merge into it became longer. In the benchmark with 4 GB of data no write ended for more than 20 s, and one restart took 151 s. Now there are two rules:
+
+1. The deepest level that is over its limit is merged first. A merge of level 0 takes only its 4 oldest tables. So each merge goes into a level with room, and its size has a limit.
+2. A tree knows its debt: the tables of level 0, and what the other levels have over their limits, counted in memory tables. Up to 8 is normal. From there each table more halves the pace of the member. The leader takes no more writes than its pace allows, and a follower holds its acks back. So a commit has the pace of a majority, and one slow member slows nobody.
+
+The rate then settles where the merges keep up. A model with the real member and tree and a slow disk runs 50 minutes of overload in 2 seconds. Before, its longest pause was 31 s, and the pauses became longer. Now it is below 1 s, and the rate is 30 percent higher. RocksDB has the same brake with fixed steps, and bLSM gave the idea that a write must pay early.
+
 ### 4. A follower that is far behind
 
 The leader sends the files of its newest mark as they are. The follower checks each block, syncs the files, and then its log gets a mark that replaces everything. The files go over their own connection.
@@ -69,7 +78,7 @@ Each of these was a fault in a first version of this design.
 2. **A raft id is used one time.** A member that missed the removal and the new start of an id can elect a leader that lacks confirmed writes.
 3. **A new member causes a flush**, because raft refuses a state that does not contain the receiver.
 4. **Copied tables keep their order of age**, or an old value hides a new one.
-5. **A leader that is full takes no new writes**: no room in the log, or merges that are too far behind.
+5. **A leader that is full takes no new writes**: no room in the log or in memory.
 6. **The only member of a cluster waits with its reads** until it has applied an entry of its new term. The commit index on its disk can be older than the last confirmed write. Raft lets the reads of a new leader wait, but not in a group of one. A test with two real processes found it by chance, then the simulation got clusters of one member.
 
 **What the simulation cannot see.** It runs all members in one goroutine, so it cannot find a fault between goroutines. The memory table had two of them. A new node was linked at its top level first, and a read took the next node again after its last comparison. In both cases a read that ran at the same time as a write could answer "no such key" for a key that was there. The race detector is silent, because all pointers are atomic. The history check of a Kubernetes run found it: one read of 77,000 answered "no such key" while a write of the same key ran. The rule now is: link from the lowest level up, and return the node that was compared. A test with a real reader and a real writer finds each fault in 30 of 30 runs. A second test runs 64 clients at full speed on 3 members and checks about 600,000 operations in 5 s. It finds the old fault in 8 of 8 runs.

@@ -73,11 +73,11 @@ type group struct {
 	down  map[uint64]bool
 	files []transfer      // from and to members that are up
 	slow  map[uint64]bool // these members only collect jobs
-	jobs  []*lsm.Job
+	jobs  map[uint64][]*lsm.Job
 }
 
 func newGroup(t *testing.T, n int, tree lsm.Options) *group {
-	g := &group{t: t, ms: map[uint64]*member{}, down: map[uint64]bool{}}
+	g := &group{t: t, ms: map[uint64]*member{}, down: map[uint64]bool{}, jobs: map[uint64][]*lsm.Job{}}
 	peers := map[uint64]string{}
 	for id := uint64(1); id <= uint64(n); id++ {
 		peers[id] = fmt.Sprint("m", id)
@@ -114,7 +114,7 @@ func (g *group) run() {
 			}
 			for _, j := range out.jobs {
 				if g.slow[id] {
-					g.jobs = append(g.jobs, j)
+					g.jobs[id] = append(g.jobs[id], j)
 				} else {
 					m.jobDone(j, j.Run())
 				}
@@ -413,13 +413,23 @@ func TestFullLeaderTakesNoWrites(t *testing.T) {
 	}
 	lead.saved(nil, true, nil)
 	last, _ := lead.storage.LastIndex()
-	waits, dropped := g.write(lead, "b"), g.write(follower, "c")
-	if now, _ := lead.storage.LastIndex(); now != last || waits.ok || waits.err != nil || dropped.ok {
-		t.Fatalf("last entry %d, then %d", last, now)
+	own, other := g.write(lead, "b"), g.write(follower, "c")
+	if now, _ := lead.storage.LastIndex(); now != last || own.ok || own.err != nil || other.ok || other.err != nil {
+		t.Fatalf("last entry %d, then %d; answers %+v and %+v", last, now, own, other)
 	}
 	lead.saved(nil, false, nil)
-	if g.run(); !waits.ok {
-		t.Errorf("the write that waited: %+v", waits)
+	if g.run(); !own.ok || !other.ok {
+		t.Errorf("the writes that waited: %+v and %+v", own, other)
+	}
+	// Nobody waits any more for a write after its time limit.
+	lead.saved(nil, true, nil)
+	late := g.write(follower, "e")
+	last, _ = lead.storage.LastIndex()
+	g.tick(lead.cfg.requestTicks())
+	lead.saved(nil, false, nil)
+	g.run()
+	if now, _ := lead.storage.LastIndex(); now != last || !errors.Is(late.err, ErrTimeout) || len(lead.others) > 0 {
+		t.Errorf("last entry %d, then %d; answer %+v; %d proposals", last, now, late, len(lead.others))
 	}
 	// A follower without room is not the one that decides.
 	follower.saved(nil, true, nil)
@@ -428,8 +438,6 @@ func TestFullLeaderTakesNoWrites(t *testing.T) {
 	}
 }
 
-// After a transfer raft goes on behind the files, and after a failed one it
-// starts again from what the member had.
 // The limit keeps one message below maxMessage and lets heartbeats go in
 // between.
 func TestProposalHasALimit(t *testing.T) {
@@ -456,6 +464,8 @@ func TestProposalHasALimit(t *testing.T) {
 	}
 }
 
+// After a transfer raft goes on behind the files, and after a failed one it
+// starts again from what the member had.
 func TestFilesSentTellsRaft(t *testing.T) {
 	g := newGroup(t, 3, tiny)
 	lead := g.leader()
@@ -577,9 +587,9 @@ func TestFollowerBehindHoldsItsAcks(t *testing.T) {
 	if match, active := progress(); match > before+1 || !active {
 		t.Fatalf("confirmed %d, then %d of %d; answers heartbeats: %v", before, match, last, active)
 	}
-	for len(g.jobs) > 0 {
-		jobs := g.jobs
-		g.jobs = nil
+	for len(g.jobs[slow.id]) > 0 {
+		jobs := g.jobs[slow.id]
+		g.jobs[slow.id] = nil
 		for _, j := range jobs {
 			slow.jobDone(j, j.Run())
 		}

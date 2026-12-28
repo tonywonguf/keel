@@ -39,7 +39,7 @@ var planted = []struct {
 	{"a write in raft is reported as refused", "member.go", []string{
 		"m.sent = m.expire(m.sent, ErrTimeout)", "m.sent = m.expire(m.sent, ErrDropped)"}},
 	{"a late write is taken in another term", "member.go", []string{
-		"st.GetTerm() != msg.GetLogTerm()", "false"}},
+		"st.GetTerm() == msg.GetLogTerm()", "true"}},
 	{"a write that is in files from the leader is sent again", "member.go", []string{
 		"		m.sent = nil\n		clear(m.byID)\n", "",
 		"		for _, r := range m.sent { // nobody", "		for _, r := range m.sent[:0] { // nobody"}},
@@ -58,6 +58,8 @@ var planted = []struct {
 		"func (j *Job) hasOlder(key string) bool {\n", "func (j *Job) hasOlder(key string) bool {\n	if key != \"\" {\n		return false\n	}\n"}},
 	{"old tables of level 0 hide new ones", "../lsm/tree.go", []string{
 		"return cmp.Compare(b.Num, a.Num)", "return cmp.Compare(a.Num, b.Num)"}},
+	{"a merge takes the new tables of level 0 before the old ones", "../lsm/tree.go", []string{
+		"levels[0][len(levels[0])-level0Full:]", "levels[0][:level0Full]"}},
 	{"a copy turns the age of the tables around", "../lsm/tree.go", []string{
 		"x.Num = last - uint64(i)", "x.Num = last - uint64(len(tables)-1-i)"}},
 	{"tables are not synced", "../lsm/table.go", []string{

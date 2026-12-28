@@ -79,10 +79,13 @@ type member struct {
 	copy      *lsm.Copy  // files that came with the message that raft gets now
 	receiving int        // states from the leader that the log saves now
 	noSpace   bool       // the log has no room for its next segment
+	debt      float64    // see lsm.Tree.Debt, at the last tick
+	budget    int        // bytes of entries that are welcome until the next tick
 
 	// Requests. All lists are in the order of the time limits.
 	ids     uint64     // last request id
 	waiting []*request // writes that raft did not take yet
+	others  []proposal // writes of other members that raft did not take yet
 	sent    []*request // writes in raft
 	byID    map[uint64]*request
 	reads   []*request // reads that wait for the next round
@@ -152,6 +155,12 @@ type request struct {
 	done    func(result)
 }
 
+// proposal has writes that another member sent to this leader.
+type proposal struct {
+	*pb.Message
+	expires int
+}
+
 type result struct {
 	err   error
 	ok    bool      // CAS: it swapped
@@ -181,6 +190,8 @@ const (
 	maxBatch       = 1 << 20
 	maxInflight    = 4 << 20 // to one member without an ack
 	maxUncommitted = 64 << 20
+	freeDebt       = 8  // memory tables behind with the merges, see lsm.Tree.Debt
+	fullPace       = 10 // ticks for the writes of one memory table at the start of the limit
 )
 
 // newMember starts a member from what its log has. ids is a random number, so
@@ -272,13 +283,16 @@ func (m *member) fail(err error) {
 // tick is called at a fixed interval.
 func (m *member) tick() {
 	m.now++
+	m.pace()
 	m.raw.Tick()
 	if m.now == m.campaign && m.lead == raft.None {
 		m.askForVotes()
 	}
 	m.waiting = m.expire(m.waiting, ErrDropped) // raft never had them
 	m.sent = m.expire(m.sent, ErrTimeout)
+	m.others = slices.DeleteFunc(m.others, func(p proposal) bool { return p.expires <= m.now })
 	m.checked = m.expire(m.checked, ErrTimeout)
+	m.release()
 	if m.round != nil && m.now-m.round.since >= roundTicks {
 		m.endRound()
 	}
@@ -316,12 +330,8 @@ func (m *member) do(r *request) {
 // for it.
 func (m *member) step(msg *pb.Message) {
 	if msg.GetType() == pb.MsgProp {
-		// Only the leader of the term in which the write was sent can take it.
-		// See again.
-		st := m.raw.BasicStatus()
-		if m.full() || st.RaftState != raft.StateLeader || st.GetTerm() != msg.GetLogTerm() {
-			return
-		}
+		m.others = append(m.others, proposal{msg, m.now + m.cfg.requestTicks()})
+		return
 	}
 	if msg.GetType() == pb.MsgReadIndex && m.newAlone() {
 		return // the other member asks again
@@ -329,8 +339,27 @@ func (m *member) step(msg *pb.Message) {
 	_ = m.raw.Step(msg)
 }
 
-// full is true for a leader that must not take writes now.
-func (m *member) full() bool { return m.leads && (m.noSpace || m.tree.Behind()) }
+// full is true for a leader that must not take writes now. They wait.
+func (m *member) full() bool { return m.leads && (m.noSpace || m.behind()) }
+
+// behind is true for a member that has no use for more entries now.
+func (m *member) behind() bool { return m.tree.Behind() || m.budget <= 0 }
+
+// pace sets how many bytes of entries this member wants until the next tick.
+// When its merges are behind, the disk cannot do what the clients want. Then the
+// writes must become slower, and it is better to do this early and in small
+// steps than to stop all of them for a long merge. Each memory table more of
+// debt halves the pace, so it settles where the merges keep up. The leader keeps
+// to its pace with the writes that it takes, and a follower with its acks. So
+// the cluster has the pace of a majority.
+func (m *member) pace() {
+	m.debt = m.tree.Debt()
+	if m.debt <= freeDebt {
+		m.budget = math.MaxInt
+		return
+	}
+	m.budget = min(m.budget, 0) + 1 + int(float64(m.tree.MemtableSize())/fullPace*math.Exp2(freeDebt-m.debt))
+}
 
 // stepFiles takes a message that came with the files of a state.
 func (m *member) stepFiles(msg *pb.Message, c *lsm.Copy) {
@@ -432,6 +461,9 @@ func (m *member) ready(rd raft.Ready) {
 // goes with the next save.
 func (m *member) save(rd raft.Ready, then []*pb.Message) {
 	s := &save{Save: wal.Save{State: m.hard, Entries: rd.Entries}, sync: rd.MustSync, then: then}
+	for _, e := range rd.Entries {
+		m.budget -= len(e.GetData())
+	}
 	if !raft.IsEmptySnap(rd.Snapshot) {
 		man, err := decodeManifest(rd.Snapshot.GetData())
 		if err != nil || m.copy == nil {
@@ -511,7 +543,12 @@ func (m *member) finish(s *save) {
 	m.early = nil
 	m.deliver(early)
 	m.deliver(s.then)
-	if !m.tree.Behind() {
+	m.release()
+}
+
+// release sends the acks that waited.
+func (m *member) release() {
+	if !m.behind() {
 		held := m.held
 		m.held = nil
 		m.deliver(held)
@@ -540,9 +577,9 @@ func (m *member) compact() {
 }
 
 // deliver sends messages that waited for something, and gives raft those that
-// are for itself. While the tree is behind with its flushes and merges, the
-// leader gets no acks. So it sends no more than maxInflight, and the memory
-// that this member needs has a limit.
+// are for itself. While this member is behind, the leader gets no acks from it.
+// So it sends no more than maxInflight, and the memory of this member has a
+// limit.
 func (m *member) deliver(msgs []*pb.Message) {
 	for _, msg := range msgs {
 		switch {
@@ -551,7 +588,7 @@ func (m *member) deliver(msgs []*pb.Message) {
 			if err := m.raw.Step(msg); !errors.Is(err, raft.ErrStepPeerNotFound) {
 				m.fail(err)
 			}
-		case msg.GetType() == pb.MsgAppResp && m.tree.Behind():
+		case msg.GetType() == pb.MsgAppResp && m.behind():
 			m.held = append(m.held, msg)
 		default:
 			m.send(msg)
@@ -596,34 +633,48 @@ func (m *member) send(msg *pb.Message) {
 // heartbeats, and no write would ever end.
 func (m *member) stuck() bool { return m.inLog > 0 && m.now-m.progress > m.cfg.ElectionTick }
 
-// propose gives the waiting writes to raft, many at once. Without a leader they
-// stay here until their time ends. Then it is certain that they never happen.
+// propose gives raft some of the writes that wait: one message of another
+// member, and many of the own ones at once. Without a leader the own ones stay
+// here until their time ends. Then it is certain that they never happen.
 func (m *member) propose() {
-	for len(m.waiting) > 0 && m.lead != raft.None && !m.full() {
-		var ents []*pb.Entry
-		n, size, term := 0, 0, m.raw.BasicStatus().GetTerm()
-		for ; n < len(m.waiting) && size < maxBatch; n++ {
-			r := m.waiting[n]
-			e := &pb.Entry{Type: pb.EntryNormal.Enum(), Data: r.data}
-			if r.op == opChange {
-				b, _ := json.Marshal(change{ID: r.id, URL: r.url})
-				r.change.Context = b
-				b, err := proto.Marshal(r.change)
-				m.fail(err)
-				e = &pb.Entry{Type: pb.EntryConfChange.Enum(), Data: b}
-			}
-			size += len(e.Data)
-			ents = append(ents, e)
+	for len(m.others) > 0 && !m.full() {
+		msg, st := m.others[0].Message, m.raw.BasicStatus()
+		m.others = m.others[1:]
+		// Only the leader of the term in which it was sent can take it, see again.
+		if st.RaftState == raft.StateLeader && st.GetTerm() == msg.GetLogTerm() && m.raw.Step(msg) == nil {
+			break
 		}
-		if err := m.raw.Step(&pb.Message{Type: pb.MsgProp.Enum(), From: new(m.id), Entries: ents}); err != nil {
-			return // raft did not take them, for example during a hand-over
-		}
-		for _, r := range m.waiting[:n] {
-			m.byID[r.id], r.term = r, term
-		}
-		m.sent = append(m.sent, m.waiting[:n]...)
-		m.waiting = m.waiting[n:]
 	}
+	if len(m.waiting) == 0 || m.lead == raft.None || m.full() {
+		return
+	}
+	limit := maxBatch
+	if m.leads {
+		limit = min(limit, m.budget)
+	}
+	var ents []*pb.Entry
+	n, size, term := 0, 0, m.raw.BasicStatus().GetTerm()
+	for ; n < len(m.waiting) && size < limit; n++ {
+		r := m.waiting[n]
+		e := &pb.Entry{Type: pb.EntryNormal.Enum(), Data: r.data}
+		if r.op == opChange {
+			b, _ := json.Marshal(change{ID: r.id, URL: r.url})
+			r.change.Context = b
+			b, err := proto.Marshal(r.change)
+			m.fail(err)
+			e = &pb.Entry{Type: pb.EntryConfChange.Enum(), Data: b}
+		}
+		size += len(e.Data)
+		ents = append(ents, e)
+	}
+	if err := m.raw.Step(&pb.Message{Type: pb.MsgProp.Enum(), From: new(m.id), Entries: ents}); err != nil {
+		return // raft did not take them, for example during a hand-over
+	}
+	for _, r := range m.waiting[:n] {
+		m.byID[r.id], r.term = r, term
+	}
+	m.sent = append(m.sent, m.waiting[:n]...)
+	m.waiting = m.waiting[n:]
 }
 
 // again proposes writes a second time when the first entry of a new term is

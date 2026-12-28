@@ -33,6 +33,17 @@ A read SHALL return the newest version of a key at its point in time. A deleted 
 - **WHEN** a merge drops a delete marker
 - **THEN** no older version of this key exists in any deeper table
 
+### Requirement: Overload makes writes slower and does not stop them
+When clients write faster than the disk can merge, the store SHALL lower the rate of writes in small steps until the merges keep up. The size of one merge SHALL have a limit that does not depend on the size of the data.
+
+#### Scenario: More writes than the merges can follow
+- **WHEN** clients write without a pause for 50 minutes, faster than the disks of a majority can merge
+- **THEN** there is never a second without a confirmed write
+
+#### Scenario: One slow member
+- **WHEN** the merges of a minority of the members are behind
+- **THEN** the rate of writes stays the same
+
 ### Requirement: Reads do not stop raft
 A read from the disk SHALL run outside of the raft loop, on files that stay readable until the read ends.
 

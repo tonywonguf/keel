@@ -39,8 +39,8 @@ When the store cannot know if a write happened, it SHALL answer with an error th
 - **THEN** the member proposes it again in the new term, it happens one time, and the client gets its answer without a timeout
 
 #### Scenario: Too much work
-- **WHEN** the log has no room or the merges are too far behind
-- **THEN** the store refuses the write with status 503, and the write never happens
+- **WHEN** the leader has no room in its log or in memory
+- **THEN** its own writes wait, and at their time limit the store refuses them with status 503, and they never happen
 
 ### Requirement: A dead leader process is replaced without the election timeout
 When the process of the leader ends and its machine still answers, the other members SHALL start an election at once. The pre-vote and the quorum check SHALL stay in force.

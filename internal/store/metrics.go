@@ -20,6 +20,7 @@ type metrics struct {
 	commit         prometheus.Gauge
 	applied        prometheus.Gauge
 	tables         prometheus.Gauge
+	debt           prometheus.Gauge
 	writes         prometheus.Histogram
 	syncs          prometheus.Histogram
 	jobs           *prometheus.HistogramVec
@@ -40,6 +41,7 @@ func newMetrics(withProcess bool) *metrics {
 	m.commit = gauge("commit_index", "Raft commit index.")
 	m.applied = gauge("applied_index", "Index of the last entry applied to the tree.")
 	m.tables = gauge("tables", "Table files of the tree.")
+	m.debt = gauge("merge_debt", "Memory tables that the merges are behind. Above 8 this node makes writes slower.")
 	m.leaderChanges = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "keel_kv_leader_changes_total",
 		Help: "Number of times this node saw a new leader.",
@@ -92,6 +94,7 @@ func (x *metrics) publish(m *member) {
 	x.commit.Set(float64(max(m.hard.GetCommit(), m.applied)))
 	x.applied.Set(float64(m.applied))
 	x.tables.Set(float64(len(m.man.Tables)))
+	x.debt.Set(m.debt)
 }
 
 func (x *metrics) job(j *lsm.Job, took time.Duration) {

@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -241,4 +243,44 @@ func TestNoNeedlessElection(t *testing.T) {
 	})
 	cancel()
 	<-done
+}
+
+// A slow sync of the log is worth a line, and a normal one is not.
+func TestSlowSyncIsLogged(t *testing.T) {
+	var delay atomic.Int64
+	out := &lockedBuffer{}
+	c := newTestClusterWith(t, 1, lsm.Options{}, simDisks(1), func(c *testCluster) {
+		c.change = func(cfg *Config) {
+			cfg.fs = slowDisk{cfg.fs, &delay}
+			cfg.Logger = log.New(out, "", 0)
+		}
+	})
+	putN(t, c, c.waitLeader(), "a", 5)
+	if s := out.String(); strings.Contains(s, "one sync") {
+		t.Errorf("normal syncs are in the log:\n%s", s)
+	}
+	delay.Store(int64(slowSync) + int64(50*time.Millisecond))
+	putN(t, c, 1, "b", 1)
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "node 1: one sync of the log took 5"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no line about the slow sync:\n%s", out)
+		}
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

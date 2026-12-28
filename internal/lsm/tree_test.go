@@ -615,3 +615,88 @@ func TestFlushBesideMerge(t *testing.T) {
 		t.Errorf("the flush ended first %d times, the merge %d times", flushFirst, mergeFirst)
 	}
 }
+
+// flushOne fills one memory table and writes it to level 0, without a merge.
+func (m *model) flushOne() {
+	m.t.Helper()
+	for m.tree.frozen == nil {
+		m.write()
+	}
+	j := m.tree.NextJob()
+	if j == nil || !j.Flush() {
+		m.t.Fatal("no flush")
+	}
+	if err := j.Run(); err != nil {
+		m.t.Fatal(err)
+	}
+	m.install(j)
+}
+
+// The size of one merge has a limit: it takes the oldest tables of level 0, not
+// all, and only when level 1 has room again.
+func TestMergeGoesIntoALevelWithRoom(t *testing.T) {
+	m := newModel(t, 8)
+	for range level0Full + 2 {
+		m.flushOne()
+	}
+	newest := slices.Clone(m.tree.cur.levels[0][:2])
+	if d := m.tree.Debt(); d != level0Full+2 {
+		t.Errorf("debt %v, want one for each table of level 0", d)
+	}
+	m.job()
+	if got := m.tree.cur.levels[0]; !slices.Equal(got, newest) {
+		t.Fatalf("%d tables stay in level 0, want the newest two", len(got))
+	}
+	for range level0Full {
+		m.flushOne()
+	}
+	m.tree.opts.Level1Size = m.tree.cur.size(1)
+	if d := m.tree.Debt(); d != level0Full+2 {
+		t.Errorf("debt %v with a full level 1, want only the tables of level 0", d)
+	}
+	m.tree.opts.Level1Size -= int64(small.MemtableSize / 2)
+	if d := m.tree.Debt(); d != level0Full+2.5 {
+		t.Errorf("debt %v, want half a memory table more for level 1", d)
+	}
+	for m.tree.cur.size(1) > m.tree.opts.Level1Size {
+		before := len(m.tree.cur.levels[1])
+		m.job()
+		if len(m.tree.cur.levels[1]) != before-1 || len(m.tree.cur.levels[0]) != level0Full+2 {
+			t.Fatal("this merge did not take one table out of level 1")
+		}
+	}
+	if m.job(); len(m.tree.cur.levels[0]) != 2 {
+		t.Errorf("%d tables in level 0 after level 1 had room", len(m.tree.cur.levels[0]))
+	}
+	v := m.tree.View(m.seq)
+	defer v.Release()
+	checkView(t, v, m.data, "")
+}
+
+// With very many tables in level 0, a flush waits for a merge.
+func TestLevel0HasALimit(t *testing.T) {
+	m := newModel(t, 9)
+	for range level0Stop {
+		m.flushOne()
+	}
+	for m.tree.frozen == nil {
+		m.write()
+	}
+	if m.tree.Behind() {
+		t.Error("behind with room in memory")
+	}
+	j := m.tree.NextJob()
+	if j == nil || j.Flush() {
+		t.Fatalf("job %v, want a merge", j)
+	}
+	if j := m.tree.NextJob(); j != nil {
+		t.Fatal("a second job")
+	}
+	if err := j.Run(); err != nil {
+		t.Fatal(err)
+	}
+	m.install(j)
+	if j := m.tree.NextJob(); j == nil || !j.Flush() {
+		t.Fatalf("job %v, want the flush", j)
+	}
+}

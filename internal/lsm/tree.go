@@ -51,8 +51,8 @@ type Options struct {
 
 const (
 	maxLevel   = 7
-	level0Full = 4 // tables in level 0 that start a merge
-	level0Stop = 12
+	level0Full = 4  // tables in level 0 that start a merge, and that one merge takes
+	level0Stop = 20 // no flush any more: a read of one key can touch all of them
 )
 
 // Tree is an open tree.
@@ -222,10 +222,36 @@ func (t *Tree) Full() bool { return t.CanFreeze() && t.mem.size >= t.opts.Memtab
 // Freeze starts a new memory table. The next job writes the old one.
 func (t *Tree) Freeze() { t.frozen, t.mem = t.mem, newMemtable() }
 
-// Behind is true when writes come faster than flushes and merges can go on.
-// The caller should stop taking writes for a moment.
-func (t *Tree) Behind() bool {
-	return t.frozen != nil && t.mem.size >= t.opts.MemtableSize || len(t.cur.levels[0]) >= level0Stop
+// Behind is true when there is no room in memory for more writes. The caller
+// must stop taking them. With Debt it can slow them down long before.
+func (t *Tree) Behind() bool { return t.frozen != nil && t.mem.size >= t.opts.MemtableSize }
+
+// Debt says how much the merges are behind: the number of memory tables whose
+// keys are in level 0 or in a level that is over its limit. Without overload it
+// goes up to 8: 4 tables that wait in level 0, and 4 that came to level 1 at once.
+func (t *Tree) Debt() float64 {
+	var over int64
+	for n := 1; n < maxLevel; n++ {
+		over += max(0, t.cur.size(n)-t.limit(n))
+	}
+	return float64(len(t.cur.levels[0])) + float64(over)/float64(t.opts.MemtableSize)
+}
+
+func (t *Tree) MemtableSize() int { return t.opts.MemtableSize }
+
+func (t *Tree) limit(level int) int64 {
+	limit := t.opts.Level1Size
+	for range level - 1 {
+		limit *= 10
+	}
+	return limit
+}
+
+func (v *version) size(level int) (n int64) {
+	for _, x := range v.levels[level] {
+		n += x.Size
+	}
+	return n
 }
 
 // View is the state of the tree after the write seq. It does not change.
@@ -389,7 +415,7 @@ type Job struct {
 func (t *Tree) NextJob() *Job {
 	j := &Job{t: t, deeper: t.cur}
 	switch {
-	case t.frozen != nil && t.flush == nil:
+	case t.frozen != nil && t.flush == nil && len(t.cur.levels[0]) < level0Stop:
 		j.mem = t.frozen
 		j.sources = []source{t.frozen.source("", ^uint64(0))}
 		t.flush = j
@@ -408,35 +434,32 @@ func (t *Tree) Wants(j *Job) bool { return j == t.flush || j == t.merge }
 // Busy is true while there is such a job.
 func (t *Tree) Busy() bool { return t.flush != nil || t.merge != nil }
 
+// pickMerge takes the deepest level that is over its limit, and level 0 only if
+// there is none. So a merge always goes into a level with room, and no level
+// grows without end. That limits the size of each merge.
 func (t *Tree) pickMerge(j *Job) bool {
 	levels := &t.cur.levels
-	if len(levels[0]) >= level0Full {
-		j.level, j.inputs = 1, slices.Clone(levels[0])
-		for _, x := range levels[0] {
+	n := maxLevel - 1
+	for n > 0 && t.cur.size(n) <= t.limit(n) {
+		n--
+	}
+	switch {
+	case n > 0:
+		// The next table after the last merge, in a circle.
+		i := sort.Search(len(levels[n]), func(i int) bool { return levels[n][i].first > t.cursor[n] })
+		x := levels[n][i%len(levels[n])]
+		t.cursor[n] = x.first
+		j.inputs = []*table{x}
+		j.sources = append(j.sources, newTableSource(j.inputs, ""))
+	case len(levels[0]) >= level0Full:
+		j.inputs = slices.Clone(levels[0][len(levels[0])-level0Full:]) // the oldest
+		for _, x := range j.inputs {
 			j.sources = append(j.sources, newTableSource([]*table{x}, ""))
 		}
-	} else {
-		limit := t.opts.Level1Size
-		for n := 1; n < maxLevel; n++ {
-			var size int64
-			for _, x := range levels[n] {
-				size += x.Size
-			}
-			if size > limit {
-				// The next table after the last merge, in a circle.
-				i := sort.Search(len(levels[n]), func(i int) bool { return levels[n][i].first > t.cursor[n] })
-				x := levels[n][i%len(levels[n])]
-				t.cursor[n] = x.first
-				j.level, j.inputs = n+1, []*table{x}
-				j.sources = append(j.sources, newTableSource(j.inputs, ""))
-				break
-			}
-			limit *= 10
-		}
-	}
-	if j.inputs == nil {
+	default:
 		return false
 	}
+	j.level = n + 1
 	first, last := j.inputs[0].first, j.inputs[0].last
 	for _, x := range j.inputs {
 		first, last = min(first, x.first), max(last, x.last)
