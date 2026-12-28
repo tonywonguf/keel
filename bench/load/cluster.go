@@ -154,6 +154,19 @@ func (cl *cluster) waitReady(ctx context.Context, timeout time.Duration) error {
 	return nil
 }
 
+// dead says which members do not run any more, and why.
+func (cl *cluster) dead() string {
+	time.Sleep(100 * time.Millisecond) // the error can come before the end of the process
+	var out string
+	for i, cmd := range cl.cmds {
+		var ws syscall.WaitStatus
+		if pid, _ := syscall.Wait4(cmd.Process.Pid, &ws, syscall.WNOHANG, nil); pid == cmd.Process.Pid {
+			out += fmt.Sprintf("\nmember %d ended (exit code %d, signal %d): %s", i+1, ws.ExitStatus(), ws.Signal(), cl.tail(i))
+		}
+	}
+	return out
+}
+
 func (cl *cluster) tail(i int) string {
 	b, _ := os.ReadFile(cl.logs[i].Name())
 	if len(b) > 2000 {

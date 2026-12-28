@@ -214,7 +214,7 @@ func oneRun(ctx context.Context, c config, n int) error {
 		return err
 	}
 	if err := preload(ctx, c, cl); err != nil {
-		return fmt.Errorf("preload: %w", err)
+		return fmt.Errorf("preload: %w%s", err, cl.dead())
 	}
 	for _, op := range c.ops {
 		for _, clients := range c.clients {
@@ -226,7 +226,7 @@ func oneRun(ctx context.Context, c config, n int) error {
 					r, err = cl.measure(ctx, c, op, clients)
 				}
 				if err != nil {
-					return fmt.Errorf("%s with %d clients: %w", op, clients, err)
+					return fmt.Errorf("%s with %d clients: %w%s", op, clients, err, cl.dead())
 				}
 				r.Run, r.SyncMS = n, sync
 				if !c.syncs { // noise does not change the count
