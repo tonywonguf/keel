@@ -3,7 +3,13 @@
 // power, fail a sync, or run full, so that tests can do this at every step.
 package disk
 
-import "io"
+import (
+	"errors"
+	"io"
+)
+
+// ErrLocked says that another process uses the directory.
+var ErrLocked = errors.New("disk: another process uses the data directory")
 
 // FS is one directory. Names have no path.
 type FS interface {

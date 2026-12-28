@@ -13,6 +13,7 @@ The log of the present version can lose confirmed data without an error. These t
 | Zeros at the end of the log, which a file system can leave | the start fails |
 | Snapshot over 64 MiB | a lagging follower never gets it |
 | Dead follower with a complete log during a graceful stop | leadership goes to nobody for 3 s |
+| Two processes on one data directory (new pod next to the old container) | the log gets a hole of zeros, and the member cannot start again |
 | Scale from 3 to 5 with a pod that never starts | 4 voters with one dead, and no way back |
 
 ## What Changes

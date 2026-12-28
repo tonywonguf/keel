@@ -4,7 +4,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -63,4 +65,34 @@ func aligned(n int) []byte {
 	raw := make([]byte, n+pageSize)
 	off := (pageSize - int(uintptr(unsafe.Pointer(&raw[0]))%pageSize)) % pageSize
 	return raw[off : off+n]
+}
+
+// Lock makes this process the only one that uses dir. The kernel gives the
+// lock back when the process ends, also after a kill. While another process
+// has it, Lock tries again until wait is over and then returns ErrLocked.
+func Lock(dir string, wait time.Duration) (io.Closer, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "LOCK"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(wait); ; time.Sleep(5 * time.Millisecond) {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			err = os.NewSyscallError("flock", err)
+		} else if time.Now().Before(end) {
+			continue
+		} else {
+			err = ErrLocked
+		}
+		return nil, errors.Join(err, f.Close())
+	}
 }

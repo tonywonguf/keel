@@ -70,3 +70,10 @@ A member SHALL check a received snapshot completely before raft or the disk stat
 #### Scenario: Large snapshot
 - **WHEN** the snapshot is larger than 64 MiB
 - **THEN** a lagging follower installs it
+
+### Requirement: One process for each data directory
+A process SHALL take a lock on its data directory before it reads or writes anything there, and SHALL keep the lock until it ends. A second process SHALL wait for the lock and SHALL NOT serve, vote or write before it has the lock.
+
+#### Scenario: New pod next to the old container
+- **WHEN** Kubernetes starts the new pod of a member while the old container of the same member still runs on the same volume
+- **THEN** the new process waits until the old one has ended, and then starts with everything that the old one confirmed

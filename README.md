@@ -168,6 +168,9 @@ together, again and again, and lose no acknowledged write. **No real power cut
 was tested.** The simulated disk is a model: a sector of 512 bytes is written
 completely or not at all, and a disk that confirms a sync tells the truth.
 
+One process at a time uses a data directory: it holds a lock (`flock`) on it
+until it ends. The new pod of a member waits until the old container is gone.
+
 A data directory of a version before 2026-12-27 (`wal.log`) is refused with an
 error. There is no migration.
 
@@ -381,8 +384,9 @@ start on a system with no default network route.
 ## Faults of older versions
 
 Versions before 2026-12-27 had these faults in the log and the snapshots. Each
-one has a test now that failed on commit 580419f. The end-to-end test did not
-find them, because it kills processes and does not cut the power.
+one has a test now that failed on commit 580419f. The end-to-end runs of
+2026-12-10 did not find them, because they kill processes and do not cut the
+power.
 
 - Of 2,960 single flipped bits in a log of 10 entries, 369 cut the log at that
   place, and the start reported success. A damaged length looked like a torn
@@ -395,6 +399,12 @@ find them, because it kills processes and does not cut the power.
   not start again after its next write.
 - Zeros at the end of the log, which a file system can leave after a power
   loss, stopped the start.
+- Two processes could use one data directory. After a forced delete of a pod,
+  Kubernetes starts the new pod while the old container still runs, on the
+  same volume. Both wrote to the log, and the member did not start again
+  (`bad record length 0`). The end-to-end test found this one in its third
+  crash on a machine with a fast disk. Now a process locks its directory, and
+  a second process waits.
 - A snapshot over 64 MiB never reached a follower.
 - SIGTERM on a leader with a dead follower: the leader could hand over to the
   dead one (8 of 16 tries).

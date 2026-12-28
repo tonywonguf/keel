@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, fs FS, name string, off int64, data string) File {
@@ -214,5 +215,29 @@ func TestChange(t *testing.T) {
 	must(t, s.Change("a", func(b []byte) []byte { b[1] = 'X'; return b }))
 	if got := content(t, s.PowerLoss(nil), "a"); got != "aXc" {
 		t.Errorf("content = %q", got)
+	}
+}
+
+func TestLock(t *testing.T) {
+	dir := t.TempDir() + "/new"
+	first, err := Lock(dir, 0)
+	must(t, err)
+	start := time.Now()
+	if _, err := Lock(dir, 30*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second lock: %v", err)
+	}
+	if d := time.Since(start); d < 30*time.Millisecond || d > 5*time.Second {
+		t.Errorf("the second lock waited %v, want 30ms", d)
+	}
+	if _, err := Lock(dir, 0); !errors.Is(err, ErrLocked) {
+		t.Fatalf("lock with no wait: %v", err)
+	}
+	time.AfterFunc(20*time.Millisecond, func() { _ = first.Close() })
+	second, err := Lock(dir, 10*time.Second)
+	must(t, err)
+	must(t, second.Close())
+	must(t, os.WriteFile(dir+"/file", nil, 0o600))
+	if _, err := Lock(dir+"/file", time.Minute); err == nil || errors.Is(err, ErrLocked) {
+		t.Errorf("lock in a file: %v", err)
 	}
 }
