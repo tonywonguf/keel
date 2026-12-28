@@ -62,7 +62,7 @@ func TestCreateMakesObjects(t *testing.T) {
 	if c.Image != "keel-kv:v1" {
 		t.Fatalf("image %q", c.Image)
 	}
-	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet.Path != "/readyz" || c.ReadinessProbe.HTTPGet.Port.IntValue() != ClientPort {
+	if c.ReadinessProbe == nil || c.ReadinessProbe.PeriodSeconds != 1 || c.ReadinessProbe.HTTPGet.Path != "/readyz" || c.ReadinessProbe.HTTPGet.Port.IntValue() != ClientPort {
 		t.Fatalf("readiness probe %+v", c.ReadinessProbe)
 	}
 	if len(c.VolumeMounts) != 2 || c.VolumeMounts[0].MountPath != "/data" || c.VolumeMounts[1].MountPath != "/keel-tools" {

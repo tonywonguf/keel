@@ -192,7 +192,9 @@ func podTemplate(kc *keelv1.KVCluster, opts podOptions) corev1.PodTemplateSpec {
 					ProbeHandler: corev1.ProbeHandler{
 						HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(ClientPort)},
 					},
-					PeriodSeconds:    5,
+					// A start that reads a long log can miss the first check. The
+					// next pod of an upgrade waits for this one.
+					PeriodSeconds:    1,
 					FailureThreshold: 3,
 				},
 				Resources: kc.Spec.Resources,
