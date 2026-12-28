@@ -479,6 +479,9 @@ func TestClusterStatusAndWaitLeader(t *testing.T) {
 	if _, err := c.WaitLeader(context.Background(), []Member{m}, 2, 0, 100*time.Millisecond); err == nil {
 		t.Fatal("WaitLeader accepted the excluded member")
 	}
+	if id, err := c.WaitLeader(context.Background(), []Member{m}, 0, 6, 2*time.Second); err != nil || id != 2 {
+		t.Fatalf("WaitLeader with no excluded member = %d %v", id, err)
+	}
 }
 
 type rewrite struct{ to string }
