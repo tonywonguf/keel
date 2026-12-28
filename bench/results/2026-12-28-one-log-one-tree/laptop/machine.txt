@@ -1,0 +1,21 @@
+commit: new 19ba08277056eb7fd174f9800ff0dffec3452c7b, old 580419f2bc5784ae87f8e667ec4c27a3771b26a1, etcd 3.7.5
+cpu: AMD Ryzen 7 4800H with Radeon Graphics, 6 of 8 cores, one thread each
+memory: 15351 MiB
+kernel: 6.12.118+deb13-amd64
+disk: ext4 rw,relatime
+NAME      SIZE ROTA MODEL
+nvme0n1 931.5G    0 Samsung SSD 990 PRO 1TB
+files=1    4 KiB  append + fsync                       p50=5.455ms  p90=5.935ms  p99=6.193ms  max=10.845ms
+files=1    4 KiB  fallocate, overwrite + fdatasync     p50=5.435ms  p90=6.483ms  p99=14.114ms max=14.69ms
+files=1    4 KiB  zero-filled, overwrite + fdatasync   p50=1.427ms  p90=1.608ms  p99=1.896ms  max=2.087ms
+files=1    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=1.427ms  p90=1.603ms  p99=1.877ms  max=2.48ms
+files=1    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=3.913ms  p90=4.288ms  p99=4.406ms  max=4.474ms
+files=1  128 KiB  append + fsync                       p50=5.865ms  p90=6.213ms  p99=10.035ms max=11.046ms
+files=1  128 KiB  zero-filled, overwrite + fdatasync   p50=1.397ms  p90=1.692ms  p99=1.941ms  max=4.243ms
+files=3    4 KiB  append + fsync                       p50=10.056ms p90=10.83ms  p99=11.434ms max=16.489ms
+files=3    4 KiB  fallocate, overwrite + fdatasync     p50=10.172ms p90=10.935ms p99=11.424ms max=15.801ms
+files=3    4 KiB  zero-filled, overwrite + fdatasync   p50=2.77ms   p90=4.071ms  p99=4.628ms  max=5.441ms
+files=3    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=2.761ms  p90=3.795ms  p99=4.693ms  max=9.05ms
+files=3    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=3.852ms  p90=4.089ms  p99=4.602ms  max=23.975ms
+files=3  128 KiB  append + fsync                       p50=10.074ms p90=10.805ms p99=11.306ms max=11.824ms
+files=3  128 KiB  zero-filled, overwrite + fdatasync   p50=2.528ms  p90=3.459ms  p99=6.719ms  max=8.314ms

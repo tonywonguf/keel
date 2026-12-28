@@ -1,0 +1,343 @@
+2026-12-28T05:41:49-05:00 main round 1 load 0.52 0.62 0.76 2/1147 280318
+05:42:44 old n=3 run=1 put c=1         77/s p50=11.87 p99=20.41 max=361.1 ms err=0 own_cpu=0.6 other_cpu=0.3
+05:42:54 old n=3 run=1 put c=16       258/s p50=50.78 p99=81.57 max=88.2 ms err=0 own_cpu=1.3 other_cpu=0.4
+05:43:04 old n=3 run=1 put c=64       931/s p50=77.20 p99=335.67 max=685.7 ms err=0 own_cpu=2.3 other_cpu=0.9
+05:43:14 old n=3 run=1 put c=256     2228/s p50=117.89 p99=456.69 max=518.3 ms err=0 own_cpu=4.1 other_cpu=1.0
+05:43:24 old n=3 run=1 get c=1       2274/s p50=0.42 p99=0.63 max=1.3 ms err=0 own_cpu=2.7 other_cpu=0.5
+05:43:34 old n=3 run=1 get c=16      4226/s p50=3.02 p99=7.38 max=13.2 ms err=0 own_cpu=4.6 other_cpu=0.2
+05:43:44 old n=3 run=1 get c=64      4185/s p50=11.78 p99=25.51 max=31.2 ms err=0 own_cpu=4.7 other_cpu=0.2
+05:43:54 old n=3 run=1 get c=256     4050/s p50=48.37 p99=95.23 max=102.0 ms err=0 own_cpu=4.6 other_cpu=0.7
+05:45:08 old n=5 run=1 put c=1         68/s p50=15.24 p99=21.02 max=23.3 ms err=0 own_cpu=0.9 other_cpu=1.3
+05:45:18 old n=5 run=1 put c=64       895/s p50=78.77 p99=90.55 max=98.7 ms err=0 own_cpu=3.3 other_cpu=1.1
+05:45:29 old n=5 run=1 put c=256     1580/s p50=170.58 p99=572.69 max=619.8 ms err=0 own_cpu=5.2 other_cpu=0.7
+05:45:39 old n=5 run=1 get c=1       1820/s p50=0.53 p99=0.82 max=50.9 ms err=0 own_cpu=3.7 other_cpu=0.4 DISCARDED: a CPU quota stopped the cluster in 1 periods
+05:46:09 old n=5 run=1 get c=1       1863/s p50=0.52 p99=0.77 max=3.1 ms err=0 own_cpu=3.7 other_cpu=0.2
+05:46:19 old n=5 run=1 get c=64      2899/s p50=23.67 p99=37.32 max=57.7 ms err=0 own_cpu=5.3 other_cpu=0.7
+05:46:29 old n=5 run=1 get c=256     2957/s p50=99.58 p99=120.54 max=140.5 ms err=0 own_cpu=5.4 other_cpu=0.2
+05:46:45 new n=3 run=1 put c=1        317/s p50=3.09 p99=6.38 max=18.1 ms err=0 own_cpu=0.9 other_cpu=0.1
+05:46:55 new n=3 run=1 put c=16      2849/s p50=5.38 p99=12.46 max=16.4 ms err=0 own_cpu=2.0 other_cpu=0.1
+05:47:05 new n=3 run=1 put c=64      9230/s p50=6.13 p99=14.92 max=32.6 ms err=0 own_cpu=3.2 other_cpu=0.2
+05:47:15 new n=3 run=1 put c=256    21013/s p50=11.41 p99=28.58 max=54.3 ms err=0 own_cpu=5.2 other_cpu=0.1
+05:47:25 new n=3 run=1 get c=1       3854/s p50=0.25 p99=0.35 max=12.8 ms err=0 own_cpu=2.2 other_cpu=0.0
+05:47:35 new n=3 run=1 get c=16     17890/s p50=0.80 p99=2.49 max=17.7 ms err=0 own_cpu=5.0 other_cpu=0.1
+05:47:45 new n=3 run=1 get c=64     28653/s p50=1.96 p99=6.66 max=29.5 ms err=0 own_cpu=5.5 other_cpu=0.3
+05:47:55 new n=3 run=1 get c=256    35547/s p50=6.26 p99=21.72 max=44.5 ms err=0 own_cpu=5.8 other_cpu=0.1
+05:48:12 new n=5 run=1 put c=1        256/s p50=3.69 p99=8.20 max=11.4 ms err=0 own_cpu=1.1 other_cpu=0.2
+05:48:22 new n=5 run=1 put c=64      6788/s p50=8.93 p99=18.30 max=46.1 ms err=0 own_cpu=3.2 other_cpu=0.1
+05:48:32 new n=5 run=1 put c=256    16983/s p50=14.12 p99=33.32 max=65.9 ms err=0 own_cpu=5.2 other_cpu=0.1
+05:48:42 new n=5 run=1 get c=1       3302/s p50=0.29 p99=0.45 max=7.4 ms err=0 own_cpu=2.9 other_cpu=0.0
+05:48:52 new n=5 run=1 get c=64     24489/s p50=2.33 p99=7.82 max=29.9 ms err=0 own_cpu=5.6 other_cpu=0.1
+05:49:02 new n=5 run=1 get c=256    33382/s p50=6.78 p99=22.35 max=53.8 ms err=0 own_cpu=5.8 other_cpu=0.1
+05:49:31 etcd n=3 run=1 put c=1        204/s p50=3.72 p99=16.09 max=34.1 ms err=0 own_cpu=1.0 other_cpu=0.0
+05:49:41 etcd n=3 run=1 put c=16       772/s p50=19.00 p99=40.17 max=54.7 ms err=0 own_cpu=1.2 other_cpu=0.1
+05:49:51 etcd n=3 run=1 put c=64      1862/s p50=32.17 p99=60.88 max=77.0 ms err=0 own_cpu=1.6 other_cpu=0.2
+05:50:02 etcd n=3 run=1 put c=256     6372/s p50=40.84 p99=71.58 max=108.7 ms err=0 own_cpu=2.9 other_cpu=0.1
+05:50:12 etcd n=3 run=1 get c=1       2067/s p50=0.46 p99=0.76 max=5.1 ms err=0 own_cpu=2.3 other_cpu=0.0
+05:50:22 etcd n=3 run=1 get c=16     11257/s p50=1.32 p99=3.27 max=9.6 ms err=0 own_cpu=5.0 other_cpu=0.1
+05:50:32 etcd n=3 run=1 get c=64     20385/s p50=2.86 p99=7.71 max=14.8 ms err=0 own_cpu=5.5 other_cpu=0.1
+05:50:42 etcd n=3 run=1 get c=256    27742/s p50=8.61 p99=21.20 max=37.3 ms err=0 own_cpu=5.7 other_cpu=0.1
+05:51:15 etcd n=5 run=1 put c=1        156/s p50=4.72 p99=18.75 max=41.1 ms err=0 own_cpu=1.2 other_cpu=0.1
+05:51:25 etcd n=5 run=1 put c=64      1554/s p50=42.65 p99=66.28 max=77.5 ms err=0 own_cpu=1.7 other_cpu=0.3
+05:51:35 etcd n=5 run=1 put c=256     5476/s p50=48.33 p99=75.92 max=97.3 ms err=0 own_cpu=3.3 other_cpu=0.2
+05:51:45 etcd n=5 run=1 get c=1       1791/s p50=0.54 p99=0.77 max=4.5 ms err=0 own_cpu=2.8 other_cpu=0.0
+05:51:55 etcd n=5 run=1 get c=64     16519/s p50=3.55 p99=9.42 max=23.0 ms err=0 own_cpu=5.6 other_cpu=0.2
+05:52:05 etcd n=5 run=1 get c=256    25362/s p50=9.37 p99=22.87 max=42.3 ms err=0 own_cpu=5.8 other_cpu=0.1
+2026-12-28T05:53:50-05:00 rate round 1 load 2.21 7.66 5.77 1/1145 294447
+05:54:54 old n=3 run=1 put@1000 c=64       847/s p50=1529.19 p99=4885.55 max=5008.5 ms err=0 own_cpu=2.2 other_cpu=0.0
+05:55:19 new n=3 run=1 put@1000 c=64      1000/s p50=5.16 p99=12.63 max=24.1 ms err=0 own_cpu=1.3 other_cpu=0.2
+05:55:56 etcd n=3 run=1 put@1000 c=64      1000/s p50=28.00 p99=60.57 max=122.1 ms err=0 own_cpu=1.6 other_cpu=0.0
+2026-12-28T05:56:56-05:00 main round 2 load 2.47 6.47 5.75 2/1142 297741
+05:57:49 old n=3 run=1 put c=1         74/s p50=11.89 p99=16.66 max=354.3 ms err=0 own_cpu=0.7 other_cpu=0.1
+05:57:59 old n=3 run=1 put c=16       254/s p50=50.62 p99=94.46 max=162.7 ms err=0 own_cpu=1.4 other_cpu=0.0
+05:58:09 old n=3 run=1 put c=64       951/s p50=77.47 p99=89.15 max=395.2 ms err=0 own_cpu=2.3 other_cpu=0.0
+05:58:19 old n=3 run=1 put c=256     2336/s p50=117.47 p99=429.97 max=462.3 ms err=0 own_cpu=4.2 other_cpu=0.0
+05:58:29 old n=3 run=1 get c=1       2314/s p50=0.42 p99=0.60 max=1.9 ms err=0 own_cpu=2.8 other_cpu=0.0
+05:58:39 old n=3 run=1 get c=16      3727/s p50=3.46 p99=9.33 max=88.2 ms err=0 own_cpu=4.4 other_cpu=1.7 DISCARDED: a CPU quota stopped the cluster in 4 periods
+05:59:09 old n=3 run=1 get c=16       624/s p50=5.03 p99=96.09 max=183.2 ms err=0 own_cpu=0.9 other_cpu=0.3 DISCARDED: a CPU quota stopped the cluster in 80 periods
+05:59:39 old n=3 run=1 get c=16       648/s p50=5.19 p99=95.33 max=100.1 ms err=0 own_cpu=0.9 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:00:09 old n=3 run=1 get c=16       976/s p50=4.32 p99=87.38 max=93.4 ms err=0 own_cpu=1.2 other_cpu=0.3 DISCARDED: a CPU quota stopped the cluster in 79 periods
+06:00:39 old n=3 run=1 get c=16      1170/s p50=4.05 p99=82.95 max=95.6 ms err=0 own_cpu=1.4 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:01:09 old n=3 run=1 get c=16      1703/s p50=3.56 p99=67.77 max=81.9 ms err=0 own_cpu=1.9 other_cpu=0.1 DISCARDED: a CPU quota stopped the cluster in 81 periods
+06:01:09 run 1: the machine is not quiet: a CPU quota stopped the cluster in 81 periods
+2026-12-28T06:01:24-05:00 rate round 2 load 2.48 5.13 5.51 1/1154 302646
+06:03:01 old n=3 run=1 put@1000 c=64       834/s p50=1578.70 p99=5249.99 max=5366.9 ms err=0 own_cpu=2.2 other_cpu=0.0 DISCARDED: a CPU quota stopped the cluster in 1 periods
+06:03:42 old n=3 run=1 put@1000 c=64       855/s p50=1544.98 p99=4505.40 max=4662.6 ms err=0 own_cpu=2.2 other_cpu=0.1
+06:04:09 new n=3 run=1 put@1000 c=64      1000/s p50=5.22 p99=12.87 max=37.3 ms err=0 own_cpu=1.2 other_cpu=0.0
+06:04:46 etcd n=3 run=1 put@1000 c=64      1000/s p50=27.96 p99=62.31 max=132.6 ms err=0 own_cpu=1.6 other_cpu=0.1
+2026-12-28T06:05:46-05:00 main round 3 load 2.33 4.15 5.03 1/1145 306928
+06:06:39 old n=3 run=1 put c=1         73/s p50=11.89 p99=20.52 max=388.1 ms err=0 own_cpu=0.7 other_cpu=0.2
+06:06:49 old n=3 run=1 put c=16       254/s p50=50.87 p99=90.89 max=95.2 ms err=0 own_cpu=1.3 other_cpu=0.1
+06:06:59 old n=3 run=1 put c=64       931/s p50=77.42 p99=96.87 max=407.8 ms err=0 own_cpu=2.3 other_cpu=0.0
+06:07:09 old n=3 run=1 put c=256     2323/s p50=117.74 p99=438.19 max=457.6 ms err=0 own_cpu=4.2 other_cpu=0.0
+06:07:19 old n=3 run=1 get c=1       2356/s p50=0.41 p99=0.57 max=2.8 ms err=0 own_cpu=2.8 other_cpu=0.0
+06:07:29 old n=3 run=1 get c=16      4235/s p50=3.00 p99=7.34 max=15.4 ms err=0 own_cpu=4.6 other_cpu=0.0
+06:07:39 old n=3 run=1 get c=64      4174/s p50=11.91 p99=25.82 max=33.9 ms err=0 own_cpu=4.6 other_cpu=0.0
+06:07:49 old n=3 run=1 get c=256     4145/s p50=47.95 p99=93.45 max=98.7 ms err=0 own_cpu=4.6 other_cpu=0.0
+06:09:01 old n=5 run=1 put c=1         70/s p50=15.07 p99=20.72 max=21.4 ms err=0 own_cpu=1.0 other_cpu=0.0
+06:09:11 old n=5 run=1 put c=64       870/s p50=79.01 p99=91.29 max=100.4 ms err=0 own_cpu=3.2 other_cpu=0.0
+06:09:22 old n=5 run=1 put c=256     1629/s p50=167.29 p99=546.39 max=626.6 ms err=0 own_cpu=5.2 other_cpu=0.1
+06:09:32 old n=5 run=1 get c=1       1877/s p50=0.52 p99=0.74 max=3.1 ms err=0 own_cpu=3.7 other_cpu=0.0
+06:09:42 old n=5 run=1 get c=64      2975/s p50=23.28 p99=36.28 max=50.1 ms err=0 own_cpu=5.4 other_cpu=0.2
+06:09:52 old n=5 run=1 get c=256     2973/s p50=99.44 p99=119.72 max=130.0 ms err=0 own_cpu=5.4 other_cpu=0.1
+06:10:08 new n=3 run=1 put c=1        312/s p50=3.18 p99=6.05 max=56.9 ms err=0 own_cpu=0.9 other_cpu=0.4 DISCARDED: a CPU quota stopped the cluster in 1 periods
+06:10:38 new n=3 run=1 put c=1        310/s p50=3.15 p99=6.44 max=8.4 ms err=0 own_cpu=0.9 other_cpu=0.1
+06:10:48 new n=3 run=1 put c=16      2797/s p50=5.41 p99=12.78 max=17.2 ms err=0 own_cpu=2.0 other_cpu=0.1
+06:10:58 new n=3 run=1 put c=64      8802/s p50=6.28 p99=15.82 max=35.6 ms err=0 own_cpu=3.1 other_cpu=0.1
+06:11:08 new n=3 run=1 put c=256    20871/s p50=11.40 p99=29.88 max=57.1 ms err=0 own_cpu=5.2 other_cpu=0.3
+06:11:18 new n=3 run=1 get c=1       3743/s p50=0.26 p99=0.37 max=9.8 ms err=0 own_cpu=2.2 other_cpu=0.0
+06:11:28 new n=3 run=1 get c=16     17639/s p50=0.81 p99=2.50 max=20.0 ms err=0 own_cpu=5.0 other_cpu=0.3
+06:11:38 new n=3 run=1 get c=64     29070/s p50=1.94 p99=6.53 max=25.9 ms err=0 own_cpu=5.5 other_cpu=0.2
+06:11:48 new n=3 run=1 get c=256    35878/s p50=6.20 p99=21.80 max=54.6 ms err=0 own_cpu=5.8 other_cpu=0.2
+06:12:06 new n=5 run=1 put c=1        254/s p50=3.71 p99=8.36 max=18.3 ms err=0 own_cpu=1.2 other_cpu=0.3
+06:12:16 new n=5 run=1 put c=64      6861/s p50=8.97 p99=17.22 max=24.6 ms err=0 own_cpu=3.3 other_cpu=0.1
+06:12:26 new n=5 run=1 put c=256    16892/s p50=14.07 p99=36.66 max=88.8 ms err=0 own_cpu=5.3 other_cpu=0.3
+06:12:36 new n=5 run=1 get c=1       3224/s p50=0.30 p99=0.47 max=8.4 ms err=0 own_cpu=2.8 other_cpu=0.3
+06:12:46 new n=5 run=1 get c=64     24272/s p50=2.35 p99=7.55 max=27.8 ms err=0 own_cpu=5.6 other_cpu=0.2
+06:12:56 new n=5 run=1 get c=256    33009/s p50=6.79 p99=23.61 max=46.7 ms err=0 own_cpu=5.8 other_cpu=0.3
+06:13:25 etcd n=3 run=1 put c=1        206/s p50=3.72 p99=14.88 max=20.9 ms err=0 own_cpu=1.0 other_cpu=0.1
+06:13:35 etcd n=3 run=1 put c=16       747/s p50=19.39 p99=43.43 max=59.6 ms err=0 own_cpu=1.1 other_cpu=0.2
+06:13:45 etcd n=3 run=1 put c=64      1857/s p50=31.86 p99=59.70 max=76.5 ms err=0 own_cpu=1.6 other_cpu=0.1
+06:13:55 etcd n=3 run=1 put c=256     6116/s p50=42.69 p99=72.95 max=95.0 ms err=0 own_cpu=2.8 other_cpu=0.2
+06:14:05 etcd n=3 run=1 get c=1       2066/s p50=0.46 p99=0.76 max=4.8 ms err=0 own_cpu=2.3 other_cpu=0.1
+06:14:15 etcd n=3 run=1 get c=16     11373/s p50=1.31 p99=3.19 max=7.7 ms err=0 own_cpu=5.0 other_cpu=0.0
+06:14:25 etcd n=3 run=1 get c=64     20392/s p50=2.88 p99=7.57 max=14.9 ms err=0 own_cpu=5.5 other_cpu=0.1
+06:14:35 etcd n=3 run=1 get c=256    27458/s p50=8.67 p99=21.62 max=39.5 ms err=0 own_cpu=5.8 other_cpu=0.3
+06:15:08 etcd n=5 run=1 put c=1        155/s p50=5.81 p99=19.56 max=25.3 ms err=0 own_cpu=1.2 other_cpu=0.1
+06:15:18 etcd n=5 run=1 put c=64      1558/s p50=42.24 p99=64.66 max=81.3 ms err=0 own_cpu=1.8 other_cpu=0.1
+06:15:28 etcd n=5 run=1 put c=256     5577/s p50=48.07 p99=73.00 max=100.4 ms err=0 own_cpu=3.3 other_cpu=0.1
+06:15:38 etcd n=5 run=1 get c=1       1747/s p50=0.55 p99=0.82 max=4.5 ms err=0 own_cpu=2.8 other_cpu=0.2
+06:15:48 etcd n=5 run=1 get c=64     15463/s p50=3.80 p99=9.79 max=17.6 ms err=0 own_cpu=5.6 other_cpu=1.3
+06:15:58 etcd n=5 run=1 get c=256    24022/s p50=9.83 p99=24.97 max=51.0 ms err=0 own_cpu=5.8 other_cpu=1.3
+2026-12-28T06:18:13-05:00 rate round 3 load 2.40 7.83 7.58 2/1178 321009
+06:19:19 old n=3 run=1 put@1000 c=64       833/s p50=1404.95 p99=4944.20 max=5050.8 ms err=0 own_cpu=2.2 other_cpu=0.6
+06:19:43 new n=3 run=1 put@1000 c=64      1000/s p50=5.21 p99=12.73 max=28.5 ms err=0 own_cpu=1.2 other_cpu=0.5
+06:20:20 etcd n=3 run=1 put@1000 c=64       999/s p50=27.43 p99=50.80 max=70.2 ms err=0 own_cpu=1.5 other_cpu=0.5
+2026-12-28T06:21:35-05:00 main round 4 load 2.30 6.17 7.05 1/1204 326295
+06:22:29 old n=3 run=1 put c=1         75/s p50=11.93 p99=16.60 max=352.6 ms err=0 own_cpu=0.7 other_cpu=0.2
+06:22:39 old n=3 run=1 put c=16       253/s p50=51.07 p99=90.75 max=95.8 ms err=0 own_cpu=1.3 other_cpu=0.1
+06:22:49 old n=3 run=1 put c=64       940/s p50=77.42 p99=97.88 max=413.4 ms err=0 own_cpu=2.3 other_cpu=0.4
+06:23:00 old n=3 run=1 put c=256     2239/s p50=118.96 p99=464.15 max=497.2 ms err=0 own_cpu=4.2 other_cpu=0.9
+06:23:10 old n=3 run=1 get c=1       2286/s p50=0.42 p99=0.64 max=5.0 ms err=0 own_cpu=2.7 other_cpu=0.6
+06:23:20 old n=3 run=1 get c=16      4206/s p50=3.04 p99=7.54 max=13.2 ms err=0 own_cpu=4.6 other_cpu=0.2
+06:23:30 old n=3 run=1 get c=64      4189/s p50=11.77 p99=24.89 max=29.4 ms err=0 own_cpu=4.7 other_cpu=0.0
+06:23:40 old n=3 run=1 get c=256     4086/s p50=49.51 p99=95.39 max=103.0 ms err=0 own_cpu=4.6 other_cpu=0.4
+06:24:53 old n=5 run=1 put c=1         68/s p50=15.36 p99=20.68 max=21.1 ms err=0 own_cpu=0.9 other_cpu=0.9
+06:25:03 old n=5 run=1 put c=64       879/s p50=79.30 p99=109.81 max=162.6 ms err=0 own_cpu=3.3 other_cpu=0.2
+06:25:13 old n=5 run=1 put c=256     1629/s p50=166.74 p99=553.71 max=607.7 ms err=0 own_cpu=5.2 other_cpu=0.1
+06:25:23 old n=5 run=1 get c=1       1859/s p50=0.52 p99=0.76 max=4.4 ms err=0 own_cpu=3.7 other_cpu=0.3
+06:25:33 old n=5 run=1 get c=64      2885/s p50=23.74 p99=38.90 max=50.6 ms err=0 own_cpu=5.4 other_cpu=0.8
+06:25:43 old n=5 run=1 get c=256     2847/s p50=101.49 p99=133.12 max=152.7 ms err=0 own_cpu=5.4 other_cpu=0.8
+06:26:00 new n=3 run=1 put c=1        319/s p50=3.18 p99=3.97 max=8.3 ms err=0 own_cpu=1.0 other_cpu=0.0
+06:26:10 new n=3 run=1 put c=16      2851/s p50=5.36 p99=13.18 max=16.5 ms err=0 own_cpu=2.0 other_cpu=0.6
+06:26:20 new n=3 run=1 put c=64      9241/s p50=6.16 p99=14.98 max=35.9 ms err=0 own_cpu=3.3 other_cpu=0.8
+06:26:30 new n=3 run=1 put c=256    20044/s p50=11.83 p99=34.47 max=78.1 ms err=0 own_cpu=5.1 other_cpu=0.4
+06:26:40 new n=3 run=1 get c=1       3588/s p50=0.27 p99=0.45 max=10.9 ms err=0 own_cpu=2.1 other_cpu=1.3
+06:26:50 new n=3 run=1 get c=16      2955/s p50=0.89 p99=84.10 max=100.4 ms err=0 own_cpu=0.9 other_cpu=0.1 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:27:20 new n=3 run=1 get c=16      2944/s p50=0.98 p99=83.53 max=88.9 ms err=0 own_cpu=0.9 other_cpu=0.8 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:27:50 new n=3 run=1 get c=16      4796/s p50=0.83 p99=73.33 max=90.8 ms err=0 own_cpu=1.4 other_cpu=0.1 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:28:20 new n=3 run=1 get c=16      4845/s p50=0.84 p99=72.90 max=94.0 ms err=0 own_cpu=1.4 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:28:50 new n=3 run=1 get c=16      6768/s p50=0.81 p99=62.48 max=90.6 ms err=0 own_cpu=1.9 other_cpu=0.0 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:29:20 new n=3 run=1 get c=16      6810/s p50=0.82 p99=61.89 max=77.6 ms err=0 own_cpu=2.0 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 80 periods
+06:29:20 run 1: the machine is not quiet: a CPU quota stopped the cluster in 80 periods
+2026-12-28T06:30:20-05:00 rate round 4 load 2.34 6.24 7.28 2/1192 338605
+06:31:46 old n=3 run=1 put@1000 c=64       844/s p50=1542.42 p99=5004.16 max=5122.3 ms err=0 own_cpu=2.2 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 4 periods
+06:32:26 old n=3 run=1 put@1000 c=64       864/s p50=1378.50 p99=4171.27 max=4348.3 ms err=0 own_cpu=2.3 other_cpu=0.0 DISCARDED: a CPU quota stopped the cluster in 2 periods
+06:33:07 old n=3 run=1 put@1000 c=64       847/s p50=1363.57 p99=4031.15 max=4146.7 ms err=0 own_cpu=2.3 other_cpu=0.9
+06:33:33 new n=3 run=1 put@1000 c=64      1000/s p50=5.20 p99=12.27 max=31.3 ms err=0 own_cpu=1.3 other_cpu=0.1
+06:34:10 etcd n=3 run=1 put@1000 c=64      1000/s p50=27.43 p99=49.80 max=76.7 ms err=0 own_cpu=1.6 other_cpu=0.3
+2026-12-28T06:35:25-05:00 main round 5 load 2.36 4.89 6.49 2/1189 345633
+06:36:19 old n=3 run=1 put c=1         78/s p50=11.86 p99=16.24 max=17.0 ms err=0 own_cpu=0.6 other_cpu=0.4
+06:36:29 old n=3 run=1 put c=16       256/s p50=50.48 p99=91.19 max=94.3 ms err=0 own_cpu=1.2 other_cpu=0.6
+06:36:39 old n=3 run=1 put c=64       931/s p50=77.17 p99=98.96 max=427.0 ms err=0 own_cpu=2.3 other_cpu=1.0
+06:36:49 old n=3 run=1 put c=256     2256/s p50=119.03 p99=450.88 max=473.3 ms err=0 own_cpu=4.1 other_cpu=0.7
+06:36:59 old n=3 run=1 get c=1       2320/s p50=0.42 p99=0.60 max=2.1 ms err=0 own_cpu=2.8 other_cpu=0.0
+06:37:09 old n=3 run=1 get c=16      4162/s p50=3.06 p99=7.64 max=16.3 ms err=0 own_cpu=4.6 other_cpu=0.4
+06:37:19 old n=3 run=1 get c=64      4068/s p50=12.16 p99=27.13 max=33.3 ms err=0 own_cpu=4.6 other_cpu=0.6
+06:37:29 old n=3 run=1 get c=256     4110/s p50=47.63 p99=95.27 max=103.2 ms err=0 own_cpu=4.6 other_cpu=0.2
+06:38:43 old n=5 run=1 put c=1         69/s p50=15.24 p99=20.93 max=21.8 ms err=0 own_cpu=0.9 other_cpu=0.9
+06:38:53 old n=5 run=1 put c=64       879/s p50=79.02 p99=105.93 max=162.3 ms err=0 own_cpu=3.3 other_cpu=0.0
+06:39:03 old n=5 run=1 put c=256     1598/s p50=168.77 p99=569.82 max=620.0 ms err=0 own_cpu=5.2 other_cpu=0.4
+06:39:13 old n=5 run=1 get c=1       1851/s p50=0.53 p99=0.73 max=2.5 ms err=0 own_cpu=3.7 other_cpu=0.2
+06:39:23 old n=5 run=1 get c=64      2920/s p50=23.50 p99=38.40 max=48.3 ms err=0 own_cpu=5.4 other_cpu=0.4
+06:39:33 old n=5 run=1 get c=256     2799/s p50=103.13 p99=134.98 max=157.9 ms err=0 own_cpu=5.3 other_cpu=1.0
+06:39:50 new n=3 run=1 put c=1        316/s p50=3.18 p99=6.05 max=9.5 ms err=0 own_cpu=1.0 other_cpu=0.0
+06:40:00 new n=3 run=1 put c=16      2890/s p50=5.29 p99=12.21 max=17.0 ms err=0 own_cpu=2.0 other_cpu=0.1
+06:40:10 new n=3 run=1 put c=64      9117/s p50=6.25 p99=14.89 max=22.0 ms err=0 own_cpu=3.2 other_cpu=0.6
+06:40:20 new n=3 run=1 put c=256    20633/s p50=11.64 p99=30.15 max=72.0 ms err=0 own_cpu=5.2 other_cpu=0.7
+06:40:30 new n=3 run=1 get c=1       3752/s p50=0.26 p99=0.37 max=13.9 ms err=0 own_cpu=2.1 other_cpu=0.6
+06:40:40 new n=3 run=1 get c=16     16919/s p50=0.84 p99=2.81 max=20.0 ms err=0 own_cpu=5.0 other_cpu=0.8
+06:40:50 new n=3 run=1 get c=64     28646/s p50=1.96 p99=6.82 max=30.2 ms err=0 own_cpu=5.5 other_cpu=0.2
+06:41:00 new n=3 run=1 get c=256    35420/s p50=6.27 p99=21.93 max=47.4 ms err=0 own_cpu=5.8 other_cpu=0.4
+06:41:17 new n=5 run=1 put c=1        258/s p50=3.72 p99=8.53 max=15.0 ms err=0 own_cpu=1.2 other_cpu=0.4
+06:41:27 new n=5 run=1 put c=64      6588/s p50=9.15 p99=18.54 max=31.3 ms err=0 own_cpu=3.3 other_cpu=1.1
+06:41:37 new n=5 run=1 put c=256    16702/s p50=14.31 p99=35.27 max=62.1 ms err=0 own_cpu=5.3 other_cpu=0.7
+06:41:47 new n=5 run=1 get c=1       3288/s p50=0.29 p99=0.42 max=7.8 ms err=0 own_cpu=2.9 other_cpu=0.0
+06:41:57 new n=5 run=1 get c=64     24053/s p50=2.38 p99=7.71 max=28.5 ms err=0 own_cpu=5.6 other_cpu=0.6
+06:42:07 new n=5 run=1 get c=256    32619/s p50=6.94 p99=22.96 max=54.1 ms err=0 own_cpu=5.8 other_cpu=0.8
+06:42:36 etcd n=3 run=1 put c=1        208/s p50=3.67 p99=15.05 max=20.7 ms err=0 own_cpu=0.9 other_cpu=0.4
+06:42:46 etcd n=3 run=1 put c=16       773/s p50=18.56 p99=40.37 max=52.3 ms err=0 own_cpu=1.1 other_cpu=0.1
+06:42:56 etcd n=3 run=1 put c=64      1865/s p50=32.08 p99=62.06 max=74.2 ms err=0 own_cpu=1.6 other_cpu=0.5
+06:43:06 etcd n=3 run=1 put c=256     6215/s p50=41.56 p99=72.84 max=111.8 ms err=0 own_cpu=2.8 other_cpu=0.9
+06:43:16 etcd n=3 run=1 get c=1       2076/s p50=0.46 p99=0.76 max=5.6 ms err=0 own_cpu=2.3 other_cpu=0.2
+06:43:26 etcd n=3 run=1 get c=16     10586/s p50=1.40 p99=3.62 max=11.1 ms err=0 own_cpu=5.0 other_cpu=1.2
+06:43:36 etcd n=3 run=1 get c=64     20421/s p50=2.86 p99=7.65 max=16.4 ms err=0 own_cpu=5.5 other_cpu=0.1
+06:43:46 etcd n=3 run=1 get c=256    27701/s p50=8.55 p99=21.77 max=47.2 ms err=0 own_cpu=5.8 other_cpu=0.2
+06:44:19 etcd n=5 run=1 put c=1        158/s p50=5.80 p99=19.55 max=22.2 ms err=0 own_cpu=1.1 other_cpu=1.1
+06:44:29 etcd n=5 run=1 put c=64      1580/s p50=41.06 p99=67.06 max=78.9 ms err=0 own_cpu=1.7 other_cpu=0.3
+06:44:39 etcd n=5 run=1 put c=256     5548/s p50=48.12 p99=76.11 max=104.8 ms err=0 own_cpu=3.3 other_cpu=0.1
+06:44:49 etcd n=5 run=1 get c=1       1756/s p50=0.55 p99=0.84 max=5.1 ms err=0 own_cpu=2.8 other_cpu=0.3
+06:44:59 etcd n=5 run=1 get c=64     16109/s p50=3.64 p99=9.62 max=19.2 ms err=0 own_cpu=5.6 other_cpu=1.0
+06:45:09 etcd n=5 run=1 get c=256    24514/s p50=9.63 p99=24.39 max=69.8 ms err=0 own_cpu=5.8 other_cpu=0.7 DISCARDED: a CPU quota stopped the cluster in 2 periods
+06:45:39 etcd n=5 run=1 get c=256    25115/s p50=9.47 p99=23.63 max=45.3 ms err=0 own_cpu=5.8 other_cpu=0.4
+2026-12-28T06:47:55-05:00 rate round 5 load 2.12 7.76 8.31 2/1180 363526
+06:48:59 old n=3 run=1 put@1000 c=64       829/s p50=1492.00 p99=5452.07 max=5625.6 ms err=0 own_cpu=2.2 other_cpu=0.5
+06:49:24 new n=3 run=1 put@1000 c=64      1000/s p50=5.17 p99=12.58 max=29.9 ms err=0 own_cpu=1.2 other_cpu=0.1
+06:50:01 etcd n=3 run=1 put@1000 c=64      1000/s p50=27.67 p99=49.94 max=70.5 ms err=0 own_cpu=1.6 other_cpu=0.4
+2026-12-28T06:50:01-05:00 end
+2026-12-28T07:15:16-05:00 main round 6 load 0.72 1.30 3.03 1/1182 453855
+07:16:10 old n=3 run=1 put c=1         76/s p50=11.87 p99=16.49 max=325.2 ms err=0 own_cpu=0.7 other_cpu=0.9
+07:16:20 old n=3 run=1 put c=16       258/s p50=50.59 p99=81.11 max=85.2 ms err=0 own_cpu=1.3 other_cpu=0.4
+07:16:30 old n=3 run=1 put c=64       898/s p50=78.13 p99=162.04 max=414.4 ms err=0 own_cpu=2.3 other_cpu=0.1
+07:16:40 old n=3 run=1 put c=256     2276/s p50=118.11 p99=455.52 max=494.4 ms err=0 own_cpu=4.1 other_cpu=0.5
+07:16:50 old n=3 run=1 get c=1       2283/s p50=0.42 p99=0.63 max=1.9 ms err=0 own_cpu=2.8 other_cpu=0.7
+07:17:00 old n=3 run=1 get c=16      4166/s p50=3.07 p99=7.57 max=16.0 ms err=0 own_cpu=4.6 other_cpu=0.4
+07:17:10 old n=3 run=1 get c=64      3870/s p50=13.25 p99=30.50 max=53.8 ms err=0 own_cpu=4.5 other_cpu=1.2
+07:17:20 old n=3 run=1 get c=256     4128/s p50=47.81 p99=93.75 max=100.9 ms err=0 own_cpu=4.6 other_cpu=0.0
+07:18:33 old n=5 run=1 put c=1         68/s p50=15.38 p99=21.28 max=42.8 ms err=0 own_cpu=0.9 other_cpu=0.3
+07:18:43 old n=5 run=1 put c=64       884/s p50=79.32 p99=91.99 max=105.3 ms err=0 own_cpu=3.3 other_cpu=0.8
+07:18:53 old n=5 run=1 put c=256     1610/s p50=168.99 p99=555.79 max=605.8 ms err=0 own_cpu=5.2 other_cpu=0.4
+07:19:03 old n=5 run=1 get c=1       1730/s p50=0.56 p99=0.92 max=2.9 ms err=0 own_cpu=3.7 other_cpu=1.0
+07:19:13 old n=5 run=1 get c=64      2959/s p50=23.18 p99=37.18 max=48.1 ms err=0 own_cpu=5.4 other_cpu=0.1
+07:19:23 old n=5 run=1 get c=256     2958/s p50=98.81 p99=126.61 max=143.5 ms err=0 own_cpu=5.4 other_cpu=0.2
+07:19:40 new n=3 run=1 put c=1        323/s p50=3.14 p99=4.03 max=8.2 ms err=0 own_cpu=0.9 other_cpu=1.0
+07:19:50 new n=3 run=1 put c=16      2882/s p50=5.31 p99=12.90 max=30.3 ms err=0 own_cpu=2.0 other_cpu=0.4
+07:20:00 new n=3 run=1 put c=64      4348/s p50=6.11 p99=90.26 max=202.1 ms err=0 own_cpu=1.5 other_cpu=1.0 DISCARDED: a CPU quota stopped the cluster in 61 periods
+07:20:30 new n=3 run=1 put c=64      2164/s p50=7.36 p99=99.96 max=198.4 ms err=0 own_cpu=0.8 other_cpu=0.5 DISCARDED: a CPU quota stopped the cluster in 80 periods
+07:21:00 new n=3 run=1 put c=64      3570/s p50=6.52 p99=87.90 max=191.6 ms err=0 own_cpu=1.3 other_cpu=0.1 DISCARDED: a CPU quota stopped the cluster in 79 periods
+07:21:30 new n=3 run=1 put c=64      4034/s p50=6.34 p99=82.80 max=167.0 ms err=0 own_cpu=1.5 other_cpu=0.6 DISCARDED: a CPU quota stopped the cluster in 80 periods
+07:22:00 new n=3 run=1 put c=64      5164/s p50=6.21 p99=73.18 max=100.7 ms err=0 own_cpu=1.8 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 80 periods
+07:22:30 new n=3 run=1 put c=64      5354/s p50=6.71 p99=63.51 max=91.9 ms err=0 own_cpu=2.0 other_cpu=0.9 DISCARDED: a CPU quota stopped the cluster in 79 periods
+07:22:30 run 1: the machine is not quiet: a CPU quota stopped the cluster in 79 periods
+2026-12-28T07:23:30-05:00 main round 7 load 2.03 5.08 4.81 1/1191 465495
+07:24:46 old n=3 run=1 put c=1         78/s p50=12.01 p99=16.38 max=17.1 ms err=0 own_cpu=0.7 other_cpu=0.1
+07:24:56 old n=3 run=1 put c=16       252/s p50=50.90 p99=94.96 max=151.7 ms err=0 own_cpu=1.3 other_cpu=0.3
+07:25:07 old n=3 run=1 put c=64       928/s p50=77.69 p99=99.29 max=432.2 ms err=0 own_cpu=2.3 other_cpu=0.7 DISCARDED: a CPU quota stopped the cluster in 3 periods
+07:25:10 the machine is not quiet: round stopped by hand, the next ones have pauses because the CPU was too hot
+2026-12-28T07:25:19-05:00 main round 8 load 5.64 5.66 5.06 1/1171 468013
+07:29:59 old: 55 C, limit 600000 100000, load 0.74
+07:30:53 old n=3 run=1 put c=1         77/s p50=11.98 p99=18.58 max=21.0 ms err=0 own_cpu=0.6 other_cpu=0.3
+07:31:04 old n=3 run=1 put c=16       258/s p50=50.82 p99=81.63 max=85.1 ms err=0 own_cpu=1.3 other_cpu=0.3
+07:31:14 old n=3 run=1 put c=64       911/s p50=79.01 p99=100.48 max=425.6 ms err=0 own_cpu=2.3 other_cpu=0.5
+07:31:24 old n=3 run=1 put c=256     2244/s p50=119.11 p99=430.71 max=462.9 ms err=0 own_cpu=4.1 other_cpu=0.9
+07:31:34 old n=3 run=1 get c=1       2336/s p50=0.41 p99=0.60 max=3.1 ms err=0 own_cpu=2.8 other_cpu=0.1
+07:31:44 old n=3 run=1 get c=16      4252/s p50=2.99 p99=7.34 max=12.9 ms err=0 own_cpu=4.6 other_cpu=0.0
+07:31:54 old n=3 run=1 get c=64      4114/s p50=12.64 p99=26.90 max=39.0 ms err=0 own_cpu=4.6 other_cpu=0.4 DISCARDED: a CPU quota stopped the cluster in 1 periods
+07:32:24 old n=3 run=1 get c=64      3964/s p50=13.10 p99=28.54 max=36.4 ms err=0 own_cpu=4.5 other_cpu=0.9
+07:32:34 old n=3 run=1 get c=256     4154/s p50=48.02 p99=90.51 max=96.4 ms err=0 own_cpu=4.6 other_cpu=0.0
+07:33:46 old n=5 run=1 put c=1         69/s p50=15.20 p99=20.93 max=21.5 ms err=0 own_cpu=0.9 other_cpu=0.5
+07:33:56 old n=5 run=1 put c=64       865/s p50=79.43 p99=99.39 max=104.0 ms err=0 own_cpu=3.3 other_cpu=0.9
+07:34:07 old n=5 run=1 put c=256     1561/s p50=171.57 p99=561.99 max=603.0 ms err=0 own_cpu=5.1 other_cpu=0.8
+07:34:17 old n=5 run=1 get c=1       1890/s p50=0.52 p99=0.72 max=6.9 ms err=0 own_cpu=3.7 other_cpu=0.0
+07:34:27 old n=5 run=1 get c=64      2943/s p50=23.26 p99=39.28 max=51.5 ms err=0 own_cpu=5.4 other_cpu=0.4
+07:34:37 old n=5 run=1 get c=256     2889/s p50=100.17 p99=131.02 max=148.0 ms err=0 own_cpu=5.4 other_cpu=0.7
+07:36:57 new: 53 C, limit 800000 100000, load 2.14
+07:37:13 new n=3 run=1 put c=1        317/s p50=3.16 p99=4.38 max=13.1 ms err=0 own_cpu=0.9 other_cpu=0.3
+07:37:23 new n=3 run=1 put c=16      2857/s p50=5.37 p99=12.63 max=15.9 ms err=0 own_cpu=2.0 other_cpu=0.4
+07:37:33 new n=3 run=1 put c=64      8778/s p50=6.34 p99=16.04 max=32.8 ms err=0 own_cpu=3.1 other_cpu=1.0
+07:37:43 new n=3 run=1 put c=256    20819/s p50=11.51 p99=28.15 max=56.7 ms err=0 own_cpu=5.1 other_cpu=0.2
+07:37:53 new n=3 run=1 get c=1       3748/s p50=0.25 p99=0.38 max=12.9 ms err=0 own_cpu=2.2 other_cpu=0.0
+07:38:03 new n=3 run=1 get c=16     17549/s p50=0.81 p99=2.51 max=23.1 ms err=0 own_cpu=5.0 other_cpu=0.5
+07:38:14 new n=3 run=1 get c=64     27822/s p50=2.02 p99=6.89 max=19.4 ms err=0 own_cpu=5.5 other_cpu=1.0
+07:38:24 new n=3 run=1 get c=256    35259/s p50=6.30 p99=23.21 max=54.4 ms err=0 own_cpu=5.8 other_cpu=0.7
+07:38:41 new n=5 run=1 put c=1        257/s p50=3.71 p99=8.57 max=11.6 ms err=0 own_cpu=1.2 other_cpu=0.1
+07:38:51 new n=5 run=1 put c=64      6804/s p50=8.99 p99=17.97 max=42.2 ms err=0 own_cpu=3.3 other_cpu=0.4
+07:39:01 new n=5 run=1 put c=256    16359/s p50=14.59 p99=36.88 max=81.3 ms err=0 own_cpu=5.3 other_cpu=0.7
+07:39:11 new n=5 run=1 get c=1       3153/s p50=0.30 p99=0.49 max=7.2 ms err=0 own_cpu=2.8 other_cpu=0.3
+07:39:21 new n=5 run=1 get c=64     23191/s p50=2.45 p99=8.25 max=28.0 ms err=0 own_cpu=5.5 other_cpu=1.1
+07:39:31 new n=5 run=1 get c=256    33136/s p50=6.74 p99=22.98 max=64.5 ms err=0 own_cpu=5.8 other_cpu=0.1
+07:41:51 etcd: 55 C, limit 800000 100000, load 1.97
+07:42:20 etcd n=3 run=1 put c=1        206/s p50=3.73 p99=16.76 max=20.7 ms err=0 own_cpu=1.0 other_cpu=0.4
+07:42:30 etcd n=3 run=1 put c=16       783/s p50=18.64 p99=40.52 max=51.7 ms err=0 own_cpu=1.1 other_cpu=0.9
+07:42:40 etcd n=3 run=1 put c=64      1824/s p50=31.93 p99=62.32 max=80.0 ms err=0 own_cpu=1.5 other_cpu=0.7
+07:42:50 etcd n=3 run=1 put c=256     6208/s p50=43.13 p99=71.34 max=100.0 ms err=0 own_cpu=2.9 other_cpu=0.1
+07:43:00 etcd n=3 run=1 get c=1       1980/s p50=0.47 p99=0.80 max=5.8 ms err=0 own_cpu=2.3 other_cpu=0.3
+07:43:10 etcd n=3 run=1 get c=16     10465/s p50=1.42 p99=3.52 max=12.8 ms err=0 own_cpu=5.0 other_cpu=0.8
+07:43:20 etcd n=3 run=1 get c=64     19925/s p50=2.91 p99=8.02 max=15.5 ms err=0 own_cpu=5.5 other_cpu=0.5
+07:43:30 etcd n=3 run=1 get c=256    26608/s p50=8.90 p99=23.00 max=46.7 ms err=0 own_cpu=5.7 other_cpu=1.0
+07:44:04 etcd n=5 run=1 put c=1        157/s p50=5.53 p99=19.69 max=28.0 ms err=0 own_cpu=1.2 other_cpu=0.4
+07:44:14 etcd n=5 run=1 put c=64      1548/s p50=43.21 p99=65.78 max=85.8 ms err=0 own_cpu=1.8 other_cpu=0.4
+07:44:24 etcd n=5 run=1 put c=256     5408/s p50=49.19 p99=73.86 max=91.1 ms err=0 own_cpu=3.3 other_cpu=1.0
+07:44:34 etcd n=5 run=1 get c=1       1782/s p50=0.54 p99=0.79 max=4.1 ms err=0 own_cpu=2.8 other_cpu=0.0
+07:44:44 etcd n=5 run=1 get c=64     16519/s p50=3.54 p99=9.59 max=15.8 ms err=0 own_cpu=5.6 other_cpu=0.2
+07:44:54 etcd n=5 run=1 get c=256    25005/s p50=9.50 p99=23.98 max=39.7 ms err=0 own_cpu=5.8 other_cpu=0.4
+2026-12-28T07:44:54-05:00 main round 9 load 11.80 7.93 6.49 2/1182 494991
+07:46:44 old: 39 C, limit 800000 100000, load 2.14
+07:47:37 old n=3 run=1 put c=1         77/s p50=11.93 p99=16.53 max=20.6 ms err=0 own_cpu=0.7 other_cpu=0.1
+07:47:47 old n=3 run=1 put c=16       256/s p50=50.61 p99=84.29 max=151.5 ms err=0 own_cpu=1.3 other_cpu=0.1
+07:47:57 old n=3 run=1 put c=64       947/s p50=77.87 p99=97.74 max=398.4 ms err=0 own_cpu=2.3 other_cpu=0.1
+07:48:07 old n=3 run=1 put c=256     2330/s p50=117.93 p99=444.19 max=466.5 ms err=0 own_cpu=4.1 other_cpu=0.2
+07:48:17 old n=3 run=1 get c=1       2319/s p50=0.42 p99=0.61 max=2.9 ms err=0 own_cpu=2.8 other_cpu=0.0
+07:48:27 old n=3 run=1 get c=16      4209/s p50=3.02 p99=7.52 max=19.4 ms err=0 own_cpu=4.6 other_cpu=0.2
+07:48:37 old n=3 run=1 get c=64      4205/s p50=11.63 p99=25.36 max=33.3 ms err=0 own_cpu=4.6 other_cpu=0.0
+07:48:47 old n=3 run=1 get c=256     4110/s p50=48.85 p99=94.83 max=99.8 ms err=0 own_cpu=4.7 other_cpu=0.3
+07:50:01 old n=5 run=1 put c=1         68/s p50=15.21 p99=20.64 max=21.5 ms err=0 own_cpu=0.9 other_cpu=0.9
+07:50:11 old n=5 run=1 put c=64       750/s p50=97.76 p99=101.57 max=105.2 ms err=0 own_cpu=2.9 other_cpu=0.5
+07:50:21 old n=5 run=1 put c=256     1543/s p50=176.86 p99=594.48 max=629.6 ms err=0 own_cpu=5.2 other_cpu=1.0
+07:50:31 old n=5 run=1 get c=1       1826/s p50=0.53 p99=0.82 max=4.4 ms err=0 own_cpu=3.7 other_cpu=0.5
+07:50:41 old n=5 run=1 get c=64      2987/s p50=23.12 p99=35.83 max=44.7 ms err=0 own_cpu=5.4 other_cpu=0.1
+07:50:56 old n=5 run=1 get c=256      979/s p50=103.43 p99=2493.80 max=4399.6 ms err=0 own_cpu=2.3 other_cpu=0.6 DISCARDED: a CPU quota stopped the cluster in 56 periods
+07:51:31 old n=5 run=1 get c=256       38/s p50=3304.57 p99=4495.78 max=4594.3 ms err=171 own_cpu=0.9 other_cpu=0.6 DISCARDED: a CPU quota stopped the cluster in 80 periods
+07:52:06 old n=5 run=1 get c=256       46/s p50=2713.57 p99=4897.91 max=4995.0 ms err=195 own_cpu=1.2 other_cpu=0.2 DISCARDED: a CPU quota stopped the cluster in 79 periods
+07:52:41 old n=5 run=1 get c=256       83/s p50=1789.15 p99=4817.85 max=4902.1 ms err=0 own_cpu=1.3 other_cpu=0.7 DISCARDED: a CPU quota stopped the cluster in 79 periods
+07:53:11 old n=5 run=1 get c=256      287/s p50=1000.18 p99=1227.09 max=1291.4 ms err=0 own_cpu=1.9 other_cpu=0.5 DISCARDED: a CPU quota stopped the cluster in 80 periods
+07:53:43 old n=5 run=1 get c=256      196/s p50=1427.07 p99=1770.37 max=1794.6 ms err=0 own_cpu=1.9 other_cpu=1.0 DISCARDED: a CPU quota stopped the cluster in 80 periods
+07:53:43 run 1: the machine is not quiet: a CPU quota stopped the cluster in 80 periods
+the machine is not quiet: round stopped
+2026-12-28T07:53:43-05:00 main round 10 load 5.25 7.32 6.92 1/1204 506420
+08:01:13 old: 57 C, limit 600000 100000, load 1.04
+08:02:07 old n=3 run=1 put c=1         76/s p50=11.96 p99=20.03 max=42.4 ms err=0 own_cpu=0.6 other_cpu=0.3
+08:02:17 old n=3 run=1 put c=16       253/s p50=50.92 p99=91.03 max=94.3 ms err=0 own_cpu=1.3 other_cpu=0.1
+08:02:27 old n=3 run=1 put c=64       926/s p50=78.14 p99=97.14 max=410.7 ms err=0 own_cpu=2.3 other_cpu=0.4
+08:02:37 old n=3 run=1 put c=256     2241/s p50=119.59 p99=450.25 max=471.1 ms err=0 own_cpu=4.1 other_cpu=0.9
+08:02:47 old n=3 run=1 get c=1       2281/s p50=0.42 p99=0.65 max=3.6 ms err=0 own_cpu=2.8 other_cpu=0.3
+08:02:57 old n=3 run=1 get c=16      3858/s p50=3.45 p99=8.89 max=26.6 ms err=0 own_cpu=4.4 other_cpu=1.0 DISCARDED: a CPU quota stopped the cluster in 1 periods
+08:03:27 old n=3 run=1 get c=16      4026/s p50=3.21 p99=7.81 max=14.2 ms err=0 own_cpu=4.6 other_cpu=1.1
+08:03:37 old n=3 run=1 get c=64      3903/s p50=14.16 p99=32.05 max=66.7 ms err=0 own_cpu=4.5 other_cpu=1.3
+08:03:47 old n=3 run=1 get c=256     3934/s p50=52.36 p99=103.12 max=119.0 ms err=0 own_cpu=4.5 other_cpu=0.9
+08:05:02 old n=5 run=1 put c=1         68/s p50=15.31 p99=20.86 max=21.1 ms err=0 own_cpu=0.9 other_cpu=0.7
+08:05:12 old n=5 run=1 put c=64       879/s p50=79.11 p99=99.09 max=135.8 ms err=0 own_cpu=3.4 other_cpu=1.4
+08:05:22 old n=5 run=1 put c=256     1580/s p50=170.09 p99=559.95 max=592.3 ms err=0 own_cpu=5.2 other_cpu=0.8
+08:05:32 old n=5 run=1 get c=1       1723/s p50=0.56 p99=0.93 max=5.6 ms err=0 own_cpu=3.6 other_cpu=1.0
+08:05:42 old n=5 run=1 get c=64      2852/s p50=24.03 p99=38.52 max=50.3 ms err=0 own_cpu=5.4 other_cpu=0.9
+08:05:52 old n=5 run=1 get c=256     2774/s p50=103.09 p99=144.79 max=192.1 ms err=0 own_cpu=5.3 other_cpu=1.3
+08:21:53 new: 73 C, limit 800000 100000, load 1.60
+08:22:09 new n=3 run=1 put c=1        322/s p50=3.07 p99=6.25 max=14.0 ms err=0 own_cpu=0.8 other_cpu=1.5
+08:22:19 new n=3 run=1 put c=16      2842/s p50=5.36 p99=12.83 max=20.3 ms err=0 own_cpu=1.9 other_cpu=1.4
+08:22:29 new n=3 run=1 put c=64      9064/s p50=6.25 p99=15.13 max=25.6 ms err=0 own_cpu=3.2 other_cpu=1.2
+08:22:39 new n=3 run=1 put c=256    19686/s p50=12.09 p99=31.88 max=123.4 ms err=0 own_cpu=5.1 other_cpu=1.4
+08:22:49 new n=3 run=1 get c=1       3709/s p50=0.26 p99=0.44 max=9.4 ms err=0 own_cpu=2.1 other_cpu=1.1
+08:23:00 new n=3 run=1 get c=16     16617/s p50=0.85 p99=2.72 max=23.0 ms err=0 own_cpu=4.9 other_cpu=1.3
+08:23:10 new n=3 run=1 get c=64     27311/s p50=2.06 p99=7.08 max=29.5 ms err=0 own_cpu=5.5 other_cpu=1.3
+08:23:20 new n=3 run=1 get c=256    34190/s p50=6.50 p99=22.98 max=62.1 ms err=0 own_cpu=5.7 other_cpu=1.3
+08:23:37 new n=5 run=1 put c=1        263/s p50=3.66 p99=7.62 max=13.0 ms err=0 own_cpu=1.1 other_cpu=1.3
+08:23:47 new n=5 run=1 put c=64      6682/s p50=9.09 p99=18.82 max=45.7 ms err=0 own_cpu=3.3 other_cpu=1.2
+08:23:57 new n=5 run=1 put c=256    16143/s p50=14.72 p99=38.07 max=78.6 ms err=0 own_cpu=5.3 other_cpu=1.3
+08:24:07 new n=5 run=1 get c=1       2970/s p50=0.32 p99=0.56 max=9.4 ms err=0 own_cpu=2.7 other_cpu=1.3
+08:24:17 new n=5 run=1 get c=64     23002/s p50=2.49 p99=8.12 max=22.8 ms err=0 own_cpu=5.5 other_cpu=1.3
+08:24:27 new n=5 run=1 get c=256    30805/s p50=7.28 p99=24.89 max=66.1 ms err=0 own_cpu=5.7 other_cpu=1.5 DISCARDED: other programs used 1.5 CPU cores
+08:24:57 new n=5 run=1 get c=256    31061/s p50=7.23 p99=24.49 max=71.2 ms err=0 own_cpu=5.7 other_cpu=1.3
+08:27:48 etcd: 60 C, limit 800000 100000, load 2.33
+08:28:17 etcd n=3 run=1 put c=1        204/s p50=3.64 p99=17.47 max=21.0 ms err=0 own_cpu=1.0 other_cpu=0.2
+08:28:27 etcd n=3 run=1 put c=16       792/s p50=18.28 p99=39.77 max=49.6 ms err=0 own_cpu=1.2 other_cpu=0.1
+08:28:37 etcd n=3 run=1 put c=64      1828/s p50=32.66 p99=60.22 max=82.7 ms err=0 own_cpu=1.6 other_cpu=0.3
+08:28:47 etcd n=3 run=1 put c=256     6294/s p50=41.55 p99=67.42 max=90.5 ms err=0 own_cpu=2.9 other_cpu=0.0
+08:28:57 etcd n=3 run=1 get c=1       2067/s p50=0.46 p99=0.74 max=4.6 ms err=0 own_cpu=2.3 other_cpu=0.0
+08:29:07 etcd n=3 run=1 get c=16     10331/s p50=1.43 p99=3.65 max=10.7 ms err=0 own_cpu=5.0 other_cpu=1.3
+08:29:17 etcd n=3 run=1 get c=64     18782/s p50=3.10 p99=8.39 max=16.0 ms err=0 own_cpu=5.5 other_cpu=1.2
+08:29:27 etcd n=3 run=1 get c=256    27319/s p50=8.73 p99=21.59 max=44.4 ms err=0 own_cpu=5.8 other_cpu=0.3
+08:30:00 etcd n=5 run=1 put c=1        158/s p50=5.15 p99=19.51 max=23.4 ms err=0 own_cpu=1.1 other_cpu=1.3
+08:30:10 etcd n=5 run=1 put c=64      1535/s p50=42.92 p99=69.23 max=105.4 ms err=0 own_cpu=1.6 other_cpu=1.4
+08:30:20 etcd n=5 run=1 put c=256     5476/s p50=48.47 p99=81.46 max=121.9 ms err=0 own_cpu=3.3 other_cpu=1.1
+08:30:30 etcd n=5 run=1 get c=1       1790/s p50=0.54 p99=0.76 max=4.1 ms err=0 own_cpu=2.8 other_cpu=0.0
+08:30:40 etcd n=5 run=1 get c=64     16406/s p50=3.59 p99=9.39 max=19.4 ms err=0 own_cpu=5.6 other_cpu=0.5
+08:30:50 etcd n=5 run=1 get c=256    24278/s p50=9.75 p99=24.89 max=50.8 ms err=0 own_cpu=5.8 other_cpu=0.7
