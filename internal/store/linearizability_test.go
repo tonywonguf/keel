@@ -17,6 +17,7 @@ import (
 	"github.com/anishathalye/porcupine"
 
 	"github.com/tonywonguf/keel/internal/history"
+	"github.com/tonywonguf/keel/internal/lsm"
 )
 
 type historyRec struct {
@@ -171,5 +172,53 @@ func TestLinearizability(t *testing.T) {
 		path := filepath.Join(os.TempDir(), fmt.Sprintf("keel-lin-%d.html", time.Now().UnixNano()))
 		_ = porcupine.VisualizePath(history.Model, info, path)
 		t.Fatalf("history is not linearizable (result %v); visualization: %s", res, path)
+	}
+}
+
+// The simulation has one goroutine, so it cannot find a fault between a reader
+// and a writer. Here 64 clients work without a pause and without HTTP on
+// simulated disks, which makes many reads run beside the write of the same key.
+func TestLinearizabilityUnderLoad(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long test")
+	}
+	c := newTestClusterOn(t, 3, lsm.Options{MemtableSize: 1 << 20}, simDisks(3))
+	c.waitLeader()
+	rec := history.NewRecorder()
+	const clients, keys = 64, 128
+	var wg sync.WaitGroup
+	for ci := range clients {
+		wg.Go(func() {
+			r := rand.New(rand.NewPCG(uint64(ci), 11))
+			n := c.node(uint64(ci%3 + 1))
+			for seq := 0; rec.Now() < int64(5*time.Second); seq++ {
+				in := history.Input{Op: "get", Key: fmt.Sprint("k", r.IntN(keys)), ClientID: ci}
+				var out history.Output
+				var err error
+				call := rec.Now()
+				if r.IntN(2) == 0 {
+					in.Op, in.Value = "put", fmt.Sprintf("c%d-%d", ci, seq)
+					err = n.Put(in.Key, []byte(in.Value))
+				} else {
+					var v []byte
+					if v, err = n.Get(in.Key); errors.Is(err, ErrNotFound) {
+						err = nil
+					}
+					out.Value = string(v)
+				}
+				if err != nil {
+					t.Errorf("%s: %v", in.Op, err)
+					return
+				}
+				rec.Ok(in, out, call, rec.Now())
+			}
+		})
+	}
+	wg.Wait()
+	ops := rec.Ops()
+	res, _ := history.Check(ops, time.Minute)
+	t.Logf("%d operations", len(ops))
+	if res != porcupine.Ok {
+		t.Fatalf("history is not linearizable: %v", res)
 	}
 }

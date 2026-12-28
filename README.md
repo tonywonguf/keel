@@ -444,6 +444,11 @@ start on a system with no default network route.
   election with a restarted port, lost packets or a slow disk. For
   linearizability, 6 clients work on 3 keys while the leader dies 4 times, and
   porcupine checks the history.
+- **Between goroutines**: the simulation has one goroutine, so it cannot find a
+  fault between a reader and a writer. For this, 64 clients work for 5 s without
+  a pause, and porcupine checks about 500,000 operations (80,000 with the race
+  detector). The first version of the memory table had such a fault. The race
+  detector did not see it, because all pointers are atomic. This test does.
 - **Operator**: reconcile tests with a fake client and a fake keel-kv API, the
   start script with a stub, and an envtest suite against a real kube-apiserver.
 - **End-to-end on kind**: [docs/e2e.md](docs/e2e.md).

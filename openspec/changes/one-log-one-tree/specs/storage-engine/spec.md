@@ -39,3 +39,7 @@ A read from the disk SHALL run outside of the raft loop, on files that stay read
 #### Scenario: Merge during a long range read
 - **WHEN** a merge replaces files that a range read still uses
 - **THEN** the range read returns the state of its start, and the files are deleted after it
+
+#### Scenario: Read beside a write of the same key
+- **WHEN** a read runs at the same moment as a write of this key or of a key next to it
+- **THEN** the read finds the version that was there at its start
