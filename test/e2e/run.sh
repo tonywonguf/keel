@@ -50,6 +50,12 @@ show_new_lines() {
 until $K -n keel-e2e exec keel-e2e-driver -- test -f /results/exit 2>/dev/null; do
   sleep 15
   show_new_lines
+  PHASE=$($K -n keel-e2e get pod keel-e2e-driver -o 'jsonpath={.status.phase}' 2>&1 || true)
+  if [ "$PHASE" = Failed ] || [[ "$PHASE" = *NotFound* ]]; then
+    log "the driver pod is gone: $PHASE"
+    $K -n keel-e2e describe pods || true
+    exit 1
+  fi
 done
 show_new_lines
 EXIT=$($K -n keel-e2e exec keel-e2e-driver -- cat /results/exit)
