@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tonywonguf/keel/internal/disk"
 	"github.com/tonywonguf/keel/internal/kv"
 )
 
@@ -44,6 +45,9 @@ func parsePeers(s string) (map[uint64]string, error) {
 	return out, nil
 }
 
+// lockWait is longer than the grace period of a pod (30 s by default).
+const lockWait = time.Minute
+
 func main() {
 	var (
 		id            = flag.Uint64("id", 0, "node ID (> 0)")
@@ -66,6 +70,18 @@ func main() {
 	if err != nil {
 		logger.Fatalf("%v", err)
 	}
+	// Kubernetes can start the new pod of a member while the old container
+	// still runs, on the same volume. The new process waits for the old one.
+	lock, err := disk.Lock(*dataDir, 0)
+	if errors.Is(err, disk.ErrLocked) {
+		logger.Printf("node %d: another process uses %s: waiting up to %v", *id, *dataDir, lockWait)
+		lock, err = disk.Lock(*dataDir, lockWait)
+	}
+	if err != nil {
+		logger.Fatalf("lock: %v", err)
+	}
+	defer lock.Close() // the process keeps the lock until it ends
+
 	var crash func()
 	if *allowCrash {
 		crash = func() {

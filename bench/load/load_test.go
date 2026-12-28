@@ -1,0 +1,263 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestPercentile(t *testing.T) {
+	var d []time.Duration
+	for i := 1; i <= 200; i++ {
+		d = append(d, time.Duration(i))
+	}
+	for q, want := range map[float64]time.Duration{50: 100, 99: 198, 99.9: 200, 100: 200, 0: 1} {
+		if got := percentile(d, q); got != want {
+			t.Errorf("p%v = %d, want %d", q, got, want)
+		}
+	}
+	if percentile(nil, 50) != 0 {
+		t.Error("percentile of nothing is not 0")
+	}
+}
+
+func TestParse(t *testing.T) {
+	c, err := parse([]string{"-bin", "x", "-data", "d", "-clients", "1, 8", "-ops", "get", "-args", "--tick 10ms"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.clients) != 2 || c.clients[1] != 8 || c.ops[0] != "get" || c.label != "keel" || len(c.args) != 2 {
+		t.Errorf("config = %+v", c)
+	}
+	for _, bad := range [][]string{
+		{"-data", "d"}, {"-bin", "x"},
+		{"-bin", "x", "-data", "d", "-clients", "0"},
+		{"-bin", "x", "-data", "d", "-ops", "del"},
+		{"-bin", "x", "-data", "d", "-system", "redis"},
+	} {
+		if _, err := parse(bad); err == nil {
+			t.Errorf("no error for %v", bad)
+		}
+	}
+}
+
+func TestBusyTicks(t *testing.T) {
+	// user nice system idle iowait irq softirq steal guest
+	if got := busyTicks("cpu  1 2 4 800 1600 8 16 32 64"); got != 63 {
+		t.Errorf("busy = %v, want 63 (idle, iowait and guest do not count)", got)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	var out bytes.Buffer
+	if err := probe(&out, t.TempDir(), 3); err != nil {
+		t.Skipf("the file system of the test has no O_DIRECT: %v", err)
+	}
+	if n := strings.Count(out.String(), "p50="); n != 14 {
+		t.Errorf("%d lines, want 14:\n%s", n, out.String())
+	}
+}
+
+// measure must count only good answers inside the measured time, and must
+// count errors apart.
+func TestMeasure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status" {
+			_, _ = w.Write([]byte(`{"id":1,"leader":1}`))
+			return
+		}
+		time.Sleep(time.Millisecond)
+		if r.Method == http.MethodPut {
+			http.Error(w, "no", http.StatusServiceUnavailable)
+			return
+		}
+		http.NotFound(w, r) // a missing key is a good answer to a read
+	}))
+	defer srv.Close()
+	cl := &cluster{system: "keel", urls: []string{srv.URL}}
+	c := config{system: "keel", label: "t", nodes: 1, keys: 10, value: 8, warmup: 50 * time.Millisecond, duration: 200 * time.Millisecond}
+	r, err := cl.measure(context.Background(), c, "get", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Errors != 0 || r.Ops < 10 || r.Ops > 400 || r.P50 < 1 || r.P99 < r.P50 || r.Max < r.P999 {
+		t.Errorf("get: %+v", r)
+	}
+	r, err = cl.measure(context.Background(), c, "put", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ops != 0 || r.Errors < 10 || !strings.Contains(r.FirstErr, "503") {
+		t.Errorf("put: %+v", r)
+	}
+	r, err = cl.measure(context.Background(), c, "get@100", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Op != "get@100" || r.Ops < 15 || r.Ops > 21 {
+		t.Errorf("get at 100/s for 0.2 s: %+v", r)
+	}
+}
+
+func TestEmitAppends(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "out.jsonl")
+	for i := 1; i <= 2; i++ {
+		if err := emit(p, result{Run: i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	var r result
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[1]), &r) != nil || r.Run != 2 {
+		t.Errorf("file: %s", b)
+	}
+}
+
+func TestReportShowsMedianAndRange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "r.jsonl")
+	for i, v := range []float64{300, 100, 200} {
+		r := result{Label: "old", Nodes: 3, Op: "put", Clients: 16, Run: i + 1, PerSec: v, P50: v / 10, P99: v}
+		if err := emit(path, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []result{
+		{Label: "etcd", Nodes: 3, Op: "put", Clients: 16, PerSec: 700, P50: 1, P99: 2, Errors: 4},
+		{Label: "old", Nodes: 3, Op: "put", Clients: 1, PerSec: 7, P50: 1, P99: 2},
+		{Label: "old", Nodes: 3, Op: "put", Clients: 1, PerSec: 5000, Discard: "noise"},
+	} {
+		if err := emit(path, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var b strings.Builder
+	if err := report(&b, []string{path}); err != nil {
+		t.Fatal(err)
+	}
+	want := `
+3 members, put: operations per second (lowest to highest run), p50 / p99 in ms
+
+| Clients | old | etcd |
+|---:|---|---|
+| 1 | 7 (7 to 7), 1.00 / 2.00 | - |
+| 16 | 200 (100 to 300), 20.00 / 200.00 | 700 (700 to 700), 1.00 / 2.00, 4 errors |
+
+1 points were discarded because the machine was not quiet and were measured again.
+`
+	if b.String() != want {
+		t.Errorf("report:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+func TestMedian(t *testing.T) {
+	if got := median([]float64{4, 1, 3, 2}); got != 2.5 {
+		t.Errorf("median of 1..4 = %v, want 2.5", got)
+	}
+	if got := median([]float64{9, 1, 5}); got != 5 {
+		t.Errorf("median of 1, 5, 9 = %v, want 5", got)
+	}
+}
+
+func TestNoise(t *testing.T) {
+	for _, tc := range []struct {
+		r    result
+		want bool
+	}{
+		{result{}, false},
+		{result{OtherCPU: maxOtherCPU}, false},
+		{result{OtherCPU: maxOtherCPU + 0.1}, true},
+		{result{Throttle: 1}, true},
+	} {
+		if got := tc.r.noise(); (got != "") != tc.want {
+			t.Errorf("noise of %+v = %q, want a reason: %v", tc.r, got, tc.want)
+		}
+	}
+}
+
+func TestSumThrottledAddsAllParents(t *testing.T) {
+	root := t.TempDir()
+	for dir, n := range map[string]string{"a": "5", "a/b": "0", "a/b/c": "7"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "cpu.stat"), []byte("nr_periods 9\nnr_throttled "+n+"\nthrottled_usec 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := sumThrottled(root, "/a/b/c"); got != 12 {
+		t.Errorf("throttled periods = %d, want 12", got)
+	}
+	if got := sumThrottled(root, "/"); got != 0 {
+		t.Errorf("throttled periods of the root = %d, want 0", got)
+	}
+}
+
+func TestParseOp(t *testing.T) {
+	for in, want := range map[string]float64{"put": 0, "get": 0, "put@1000": 1000, "get@0.5": 0.5} {
+		op, rate, err := parseOp(in)
+		if err != nil || op != in[:3] || rate != want {
+			t.Errorf("parseOp(%q) = %q, %v, %v", in, op, rate, err)
+		}
+	}
+	for _, in := range []string{"", "del", "put@", "put@0", "put@-1", "put@x"} {
+		if _, _, err := parseOp(in); err == nil {
+			t.Errorf("parseOp(%q) gave no error", in)
+		}
+	}
+}
+
+func TestLeaderFirst(t *testing.T) {
+	const leader = 2
+	var urls []string
+	for id := 1; id <= 3; id++ {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]int{"id": id, "leader": leader})
+		}))
+		defer srv.Close()
+		urls = append(urls, srv.URL)
+	}
+	got, err := leaderFirst(context.Background(), "keel", urls)
+	want := []string{urls[1], urls[2], urls[0]}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("leaderFirst = %v, %v; want %v", got, err, want)
+	}
+	if _, err := leaderFirst(context.Background(), "keel", urls[2:]); err == nil {
+		t.Error("no error without a leader")
+	}
+}
+
+// At a fixed rate one stall must show in the latency of all requests that had
+// to wait for it, not only in one.
+func TestFixedRateCountsTheWait(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status" {
+			_, _ = w.Write([]byte(`{"id":1,"leader":1}`))
+		} else if n.Add(1) == 20 {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+	cl := &cluster{system: "keel", urls: []string{srv.URL}}
+	c := config{system: "keel", nodes: 1, keys: 10, value: 8, warmup: 50 * time.Millisecond, duration: 400 * time.Millisecond}
+	r, err := cl.measure(context.Background(), c, "get@200", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.P90 < 50 || r.Max < 140 {
+		t.Errorf("p90 = %v ms, max = %v ms: the stall of 150 ms is hidden", r.P90, r.Max)
+	}
+}

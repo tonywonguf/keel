@@ -1,10 +1,7 @@
 package kv
 
 import (
-	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
 )
 
 // command is the payload of a normal raft entry.
@@ -61,44 +58,6 @@ func (sm *stateMachine) get(key string) (string, bool) {
 	v, ok := sm.data[key]
 	return v, ok
 }
-
-// snapshotData is the content of a raft snapshot: the map and the peer URLs
-// known at that point (members added at runtime are only in the log or here).
-type snapshotData struct {
-	KV    map[string]string `json:"kv"`
-	Peers map[uint64]string `json:"peers"`
-	// Removed lists member IDs removed so far, so peers can tell a removed
-	// node that it is out.
-	Removed []uint64 `json:"removed,omitempty"`
-}
-
-func encodeSnapshot(kv map[string]string, peers map[uint64]string, removed map[uint64]bool) ([]byte, error) {
-	d := snapshotData{KV: kv, Peers: peers}
-	for id := range removed {
-		d.Removed = append(d.Removed, id)
-	}
-	slices.Sort(d.Removed)
-	return json.Marshal(d)
-}
-
-func decodeSnapshot(b []byte) (snapshotData, error) {
-	var d snapshotData
-	if len(b) == 0 {
-		return snapshotData{KV: map[string]string{}, Peers: map[uint64]string{}}, nil
-	}
-	if err := json.Unmarshal(b, &d); err != nil {
-		return d, fmt.Errorf("kv: decode snapshot: %w", err)
-	}
-	if d.KV == nil {
-		d.KV = map[string]string{}
-	}
-	if d.Peers == nil {
-		d.Peers = map[uint64]string{}
-	}
-	return d, nil
-}
-
-func (sm *stateMachine) clone() map[string]string { return maps.Clone(sm.data) }
 
 // confContext is the Context of a membership change entry.
 type confContext struct {

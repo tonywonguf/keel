@@ -391,8 +391,10 @@ func (r *KVClusterReconciler) step(ctx context.Context, kc *keelv1.KVCluster, st
 			return keelv1.PhaseScaling, fmt.Sprintf("added missing member %d", id), nil
 		}
 	}
-	// 4. Never take a step while a member is down or behind.
-	if !r.allHealthy(obs) {
+	// 4. Never take a step while a member is down or behind. The highest member
+	// can go although it is not healthy, if all others are: this takes back a
+	// scale-up with a pod that cannot start.
+	if !r.allHealthy(obs) && (want >= cur || !r.allHealthy(obs, uint64(cur))) {
 		// Available stays true (there is a quorum); Degraded here means a
 		// member is down or behind while nothing else is in progress.
 		phase := keelv1.PhaseDegraded
@@ -456,9 +458,10 @@ func (r *KVClusterReconciler) step(ctx context.Context, kc *keelv1.KVCluster, st
 	return keelv1.PhaseUpgrading, fmt.Sprintf("leadership moving %d -> %d before upgrade", leader, to), r.transfer(ctx, kc, leaderURL, to)
 }
 
-func (r *KVClusterReconciler) allHealthy(obs *observation) bool {
+// allHealthy ignores the members in except.
+func (r *KVClusterReconciler) allHealthy(obs *observation, except ...uint64) bool {
 	for _, m := range obs.members {
-		if !obs.healthy(m.ID) {
+		if !obs.healthy(m.ID) && !slices.Contains(except, m.ID) {
 			return false
 		}
 	}
