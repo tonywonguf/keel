@@ -29,6 +29,18 @@ driver pod. When the driver ends, `run.sh` copies `/results` out of the pod
 with `kubectl cp`, together with the operator log, the keel-kv logs and the
 host and cluster versions (`env.txt`).
 
+On GitHub the same test runs on a hosted runner with 4 CPUs, with Docker in
+place of podman ([.github/workflows/e2e.yml](../.github/workflows/e2e.yml)).
+Each pull request gets a short run. The results are an artifact of the run:
+
+```sh
+gh workflow run e2e.yml --ref BRANCH -f kills=100 -f partitions=20
+gh run download RUN-ID
+```
+
+On one machine with Go and kind, `test/e2e/build.sh` without a host only builds,
+and `KIND_EXPERIMENTAL_PROVIDER=docker test/e2e/run.sh` runs.
+
 A saved history can be checked again on any machine with Go:
 
 ```sh
@@ -57,9 +69,11 @@ and the fault injector. It runs these phases in order:
    hand-off, not a crash.
 4. **crashes**: call `POST /admin/crash` on the leader. keel-kv exits at once
    (`os.Exit`), with no hand-off, like a SIGKILL. The machine still answers
-   and refuses connections, and that is the sign for the followers. After the measurement the driver
-   force-deletes the crashed pod, so that the next round does not wait for a
-   CrashLoopBackOff delay.
+   and refuses connections, and that is the sign for the followers. After the
+   measurement the driver force-deletes the crashed pod, so that the next round
+   does not wait for a CrashLoopBackOff delay. Kubernetes starts the new pod
+   while the old container can still run. This tests the lock on the data
+   directory too.
 5. **partitions**: call `POST /admin/partition` on the leader with all other
    member ids. The leader then drops all raft traffic to and from them. The
    driver waits for a new leader, checks that the isolated leader steps down
