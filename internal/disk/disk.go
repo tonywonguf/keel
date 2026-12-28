@@ -6,6 +6,7 @@ package disk
 import (
 	"errors"
 	"io"
+	"time"
 )
 
 // ErrLocked says that another process uses the directory.
@@ -71,11 +72,14 @@ func (r removeBeside) Remove(name string) error {
 const StepSize = 512 << 10
 
 // InSteps returns a new file that syncs itself after each StepSize bytes. The
-// last Sync stays with the caller.
-func InSteps(f File) File { return &stepFile{File: f} }
+// last Sync stays with the caller. After each step the file rests: 1 means as
+// long as its sync took. So the disk has time for the log, and several members
+// on one disk do not fill its queue.
+func InSteps(f File, rest float64) File { return &stepFile{File: f, rest: rest} }
 
 type stepFile struct {
 	File
+	rest    float64
 	waiting int // bytes without a sync
 }
 
@@ -87,7 +91,9 @@ func (s *stepFile) WriteAt(p []byte, off int64) (n int, err error) {
 		s.waiting += k
 		if s.waiting == StepSize && err == nil {
 			s.waiting = 0
+			start := time.Now()
 			err = s.Sync()
+			time.Sleep(time.Duration(s.rest * float64(time.Since(start))))
 		}
 	}
 	return n, err

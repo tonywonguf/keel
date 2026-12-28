@@ -629,6 +629,9 @@ func (m *model) flushOne() {
 	if err := j.Run(); err != nil {
 		m.t.Fatal(err)
 	}
+	if want := max(0, 1-m.tree.Debt()/8); j.rest != want {
+		m.t.Errorf("the flush rests %v with a debt of %v, want %v", j.rest, m.tree.Debt(), want)
+	}
 	m.install(j)
 }
 

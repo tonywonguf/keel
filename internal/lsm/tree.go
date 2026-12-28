@@ -406,6 +406,7 @@ type Job struct {
 	sources []source
 	level   int      // of the output
 	deeper  *version // to know if a delete marker is still necessary
+	rest    float64  // see disk.InSteps
 	outputs []*table
 	files   []uint64 // everything that Run created
 }
@@ -413,7 +414,8 @@ type Job struct {
 // NextJob returns the next flush or merge, or nil. There is no second flush and
 // no second merge before Install or Drop of the first one.
 func (t *Tree) NextJob() *Job {
-	j := &Job{t: t, deeper: t.cur}
+	// A job that is in no hurry leaves the disk to the log for half of the time.
+	j := &Job{t: t, deeper: t.cur, rest: max(0, 1-t.Debt()/(2*level0Full))}
 	switch {
 	case t.frozen != nil && t.flush == nil && len(t.cur.levels[0]) < level0Stop:
 		j.mem = t.frozen
@@ -518,7 +520,7 @@ func (j *Job) write() error {
 			if err != nil {
 				return err
 			}
-			w = &tableWriter{f: disk.InSteps(f)}
+			w = &tableWriter{f: disk.InSteps(f, j.rest)}
 			j.files = append(j.files, num)
 		}
 		if err := w.add(e); err != nil {
@@ -620,7 +622,7 @@ func (t *Tree) Receive(tables []Table, r io.Reader) (*Copy, error) {
 		if err != nil {
 			return err
 		}
-		f = disk.InSteps(f)
+		f = disk.InSteps(f, 0)
 		for off := int64(0); off < x.Size && err == nil; {
 			var n int
 			if n, err = io.ReadFull(r, buf[:min(int64(len(buf)), x.Size-off)]); err == nil {

@@ -248,7 +248,7 @@ func prepare(fs disk.FS, number uint64, size int) error {
 	if err != nil {
 		return err
 	}
-	f = disk.InSteps(f)
+	f = disk.InSteps(f, 0)
 	zeros := make([]byte, min(size, disk.StepSize))
 	for off := 0; off < size && err == nil; off += len(zeros) {
 		_, err = f.WriteAt(zeros[:min(len(zeros), size-off)], int64(off))
