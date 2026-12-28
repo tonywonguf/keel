@@ -438,6 +438,10 @@ power.
   both steps still counts the vote of the new pod as that of the old one, and
   could help to elect a leader without all confirmed writes. Make sure that all
   members are healthy before you scale (the operator does this check too).
+- **A cluster with one member** can answer a read in the first moments after a
+  restart with a state that misses the last write. The write is not lost. The
+  raft library checks the term of the commit index only for larger groups. The
+  operator starts no cluster with less than 3 members.
 - **No TLS and no authentication.** Client, peer and admin traffic is plain
   HTTP. The fault-injection routes are open to anyone who can reach the
   client port. Do not expose keel-kv outside a trusted network.
