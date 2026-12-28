@@ -1,0 +1,89 @@
+# Benchmark on one GitHub runner: the version before the redesign, this version
+# and etcd run in turns, with the same load tool, disk and CPUs.
+#   gh workflow run bench.yml --ref BRANCH
+#   gh workflow run bench.yml --ref BRANCH -f parts=steady -f rounds=3
+# The parts are in bench/compare.sh. A runner is a virtual machine on shared
+# hardware, so compare only numbers of one run.
+name: bench
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: parts of bench/compare.sh
+        default: "main rate"
+      rounds:
+        description: how many times each part runs
+        default: "5"
+      systems:
+        description: what to measure (old, new, etcd)
+        default: "old new etcd"
+      keys:
+        description: number of keys for the parts "large" and "steady" (empty = their default)
+        default: ""
+permissions:
+  contents: read
+jobs:
+  bench:
+    name: bench ${{ inputs.parts }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PARTS: ${{ inputs.parts }}
+      ROUNDS: ${{ inputs.rounds }}
+      SYSTEMS: ${{ inputs.systems }}
+      KEYS: ${{ inputs.keys }}
+      OLD: 580419f2bc5784ae87f8e667ec4c27a3771b26a1
+      ETCD: v3.7.5
+      ETCD_SHA256: c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          mkdir -p bin out
+          export CGO_ENABLED=0
+          go build -trimpath -o bin/new ./cmd/keel-kv
+          (cd bench/load && go build -trimpath -o ../../bin/load .)
+          git worktree add -q "$RUNNER_TEMP/old" "$OLD"
+          (cd "$RUNNER_TEMP/old" && go build -trimpath -o "$GITHUB_WORKSPACE/bin/old" ./cmd/keel-kv)
+          curl -fsSLo "$RUNNER_TEMP/etcd.tgz" "https://github.com/etcd-io/etcd/releases/download/$ETCD/etcd-$ETCD-linux-amd64.tar.gz"
+          echo "$ETCD_SHA256  $RUNNER_TEMP/etcd.tgz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/etcd.tgz" -C bin --strip-components=1 "etcd-$ETCD-linux-amd64/etcd"
+      - name: Room and memory limits for the part "large"
+        if: contains(inputs.parts, 'large')
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo loginctl enable-linger "$USER" # systemd-run --user needs it
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Describe the machine
+        run: |
+          {
+            echo "commit: $GITHUB_SHA"
+            echo "cpu: $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) CPUs"
+            echo "memory: $(free -m | awk '/^Mem:/{print $2}') MiB"
+            echo "kernel: $(uname -r)"
+            echo "disk: $(findmnt -no SOURCE,FSTYPE,OPTIONS -T "$RUNNER_TEMP"), $(df -h --output=avail "$RUNNER_TEMP" | tail -1) free"
+            lsblk -do NAME,SIZE,ROTA,MODEL
+          } | tee out/machine.txt
+      - name: Measure
+        run: |
+          pairs=()
+          for s in $SYSTEMS; do pairs+=("$s=bin/$s"); done
+          for r in $(seq "$ROUNDS"); do
+            for part in $PARTS; do
+              echo "$(date -u +%FT%TZ) $part, round $r, load $(cat /proc/loadavg)"
+              LOAD=$PWD/bin/load bench/compare.sh "$part" "$RUNNER_TEMP/data" out "${pairs[@]}"
+            done
+          done 2>&1 | tee out/log.txt
+      - name: Report
+        if: always()
+        run: for f in out/*.jsonl; do echo "## $f"; bin/load -report "$f"; done | tee out/report.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench
+          path: out

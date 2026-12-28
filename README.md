@@ -129,6 +129,10 @@ commands: [bench/results/2026-12-27-baseline](bench/results/2026-12-27-baseline)
 etcd wins nearly every point. The raft loop of keel waits for each sync, and
 each read asks the majority on its own.
 
+`bench/compare.sh` measures several builds in turns on one machine. The same
+runs on a GitHub runner with `gh workflow run bench.yml`
+([bench.yml](.github/workflows/bench.yml)).
+
 ### Monitoring
 
 ![Grafana dashboard during the failover load](docs/grafana.png)
