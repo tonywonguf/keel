@@ -1,0 +1,42 @@
+# End-to-end test on a kind cluster (1 control plane, 3 workers): faults on a
+# live cluster, 0 lost acknowledged writes, linearizable history.
+#   pull request:  5 kills, 5 crashes, 2 partitions
+#   by hand:       gh workflow run e2e.yml --ref BRANCH -f kills=100 -f partitions=20
+name: e2e
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      kills:
+        description: leader pod kills and, separately, leader crashes
+        default: "100"
+      partitions:
+        description: leader partitions
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      KIND_EXPERIMENTAL_PROVIDER: docker
+      KILLS: ${{ inputs.kills || '5' }}
+      PARTITIONS: ${{ inputs.partitions || '2' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the binaries
+        run: test/e2e/build.sh
+      - name: Run the driver
+        run: OUT=results/run DRIVER_ARGS="--kills=$KILLS --partitions=$PARTITIONS" test/e2e/run.sh
+      - name: Show the driver log
+        if: always()
+        run: cat results/run/env.txt results/run/driver-stdout.log || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-results
+          path: results/run
