@@ -376,6 +376,11 @@ func TestLeaderAndHealthy(t *testing.T) {
 	if ok, why := Healthy(stale, 3); ok || !strings.Contains(why, "follows 1") {
 		t.Fatalf("stale follower healthy: %v %s", ok, why)
 	}
+	late := append([]Member(nil), ms...)
+	late[0].Status = status(1, 2, 4, 1, 2, 3) // the same leader in an older term
+	if ok, why := Healthy(late, 3); ok || !strings.Contains(why, "follows 2 in term 4") {
+		t.Fatalf("follower in an old term: %v %s", ok, why)
+	}
 	// The leader knows the pod kv-0 as member 1 and not as member 7.
 	other := append([]Member(nil), ms...)
 	other[0].Status = status(7, 2, 5, 1, 2, 3)

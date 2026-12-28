@@ -41,7 +41,17 @@ sed "s|value: \"--upgrade-image=localhost/keel-kv:e2e-v2\"|value: \"--upgrade-im
 $K -n keel-e2e wait --for=condition=Ready pod/keel-e2e-driver --timeout=180s >/dev/null
 # No "kubectl logs -f": the kubelet follows logs with inotify, and rootless
 # kind nodes share the small inotify instance limit of one host user.
-until $K -n keel-e2e exec keel-e2e-driver -- test -f /results/exit 2>/dev/null; do sleep 15; done
+LINES_SHOWN=0
+show_new_lines() {
+  $K -n keel-e2e logs keel-e2e-driver > "$OUT/driver-stdout.log" 2>/dev/null || true
+  tail -n "+$((LINES_SHOWN + 1))" "$OUT/driver-stdout.log"
+  LINES_SHOWN=$(wc -l < "$OUT/driver-stdout.log")
+}
+until $K -n keel-e2e exec keel-e2e-driver -- test -f /results/exit 2>/dev/null; do
+  sleep 15
+  show_new_lines
+done
+show_new_lines
 EXIT=$($K -n keel-e2e exec keel-e2e-driver -- cat /results/exit)
 log "driver exit code $EXIT; collecting results in $OUT"
 $K -n keel-e2e cp keel-e2e-driver:/results "$OUT/raw" >/dev/null
