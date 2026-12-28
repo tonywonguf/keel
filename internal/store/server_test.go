@@ -102,6 +102,8 @@ func TestHandlers(t *testing.T) {
 		{"healthz", "GET", "/healthz", "", nil, 200, "ok"},
 		{"readyz", "GET", "/readyz", "", nil, 200, "ready"},
 		{"metrics", "GET", "/metrics", "", nil, 200, "keel_kv_is_leader 1"},
+		{"metrics count the leaders", "GET", "/metrics", "", nil, 200, "keel_kv_leader_changes_total 1\n"},
+		{"metrics count the writes that succeed", "GET", "/metrics", "", nil, 200, "keel_kv_proposal_duration_seconds_count 9\n"},
 		{"crash is off", "POST", "/admin/crash", "", nil, 404, ""},
 		{"wrong method", "PATCH", "/kv/a", "", nil, 405, ""},
 	} {
