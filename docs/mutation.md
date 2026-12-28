@@ -30,6 +30,16 @@ because a loop did not end. These count in no column of the efficacy.
 
 `internal/history` did not change since the run of 2026-12-10 (100%).
 
+The table and the line numbers below are for commit f8d466b. The changes after
+it had their own runs, which mutate only the changed lines
+(`-f diff=f8d466b36a753ec799274c8c3f5ed047d8bca1b3`), at commit 19ba082:
+
+| Changed lines of | Killed | Lived | Stopped | Efficacy |
+|---|---:|---:|---:|---:|
+| `internal/disk` | 12 | 0 | 5 | 100% |
+| `internal/lsm` | 37 | 4 | 1 | 90.2% |
+| `internal/store` | 61 | 6 | 2 | 91.0% |
+
 A mutation run has a limit: it changes one line, and so it finds only what a
 wrong line does to tests that exist. It did not find the fault between a reader
 and a writer in the memory table, because no test had both at the same time.
@@ -105,6 +115,18 @@ and a writer in the memory table, because no test had both at the same time.
 | `link.go` 98 | equivalent | An address is never empty for another member. |
 | `link.go` 274 | tuning value | The TCP option for a lost network. The test of it needs a real network. |
 | `client.go` 73 | equivalent | An answer without JSON has no error text. |
+
+### Lines changed after f8d466b (line numbers of 19ba082)
+
+| Lines | Class | Reason |
+|---|---|---|
+| `member.go` 670 | gap, closed | One round takes one message of another member (`TestFullLeaderTakesNoWrites`). |
+| `member.go` 381 (2) | tuning value | A debt that a member told counts one tick longer or shorter. |
+| `member.go` 683 | tuning value | A round takes one write more. |
+| `member.go` 785 | equivalent | `again` looks at the term of each write itself. |
+| `node.go` 297 | tuning value | Only a line in the log of the process. |
+| `tree.go` 227, 234 | tuning value | One write more in memory. A limit for the last level, which no data reaches. |
+| `tree.go` 451 (2) | tuning value | Which file a merge takes next. |
 
 ### `internal/controller`, `internal/e2e`
 

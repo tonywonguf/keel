@@ -1,0 +1,21 @@
+commit: fda9871a518229ee1e9dc641689e52d157a9e6c1
+cpu: AMD EPYC 9V74 80-Core Processor, 4 CPUs
+memory: 15983 MiB
+kernel: 7.0.0-1020-azure
+disk: /dev/sda1 ext4   rw,relatime,discard,journal_async_commit,errors=remount-ro,commit=30,data=writeback,   84G free
+NAME  SIZE ROTA MODEL
+sda   150G    1 Virtual Disk
+files=1    4 KiB  append + fsync                       p50=247µs    p90=315µs    p99=520µs    max=12.843ms
+files=1    4 KiB  fallocate, overwrite + fdatasync     p50=179µs    p90=234µs    p99=312µs    max=820µs
+files=1    4 KiB  zero-filled, overwrite + fdatasync   p50=55µs     p90=77µs     p99=103µs    max=186µs
+files=1    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=51µs     p90=58µs     p99=96µs     max=149µs
+files=1    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=45µs     p90=61µs     p99=103µs    max=795µs
+files=1  128 KiB  append + fsync                       p50=333µs    p90=395µs    p99=537µs    max=1.319ms
+files=1  128 KiB  zero-filled, overwrite + fdatasync   p50=102µs    p90=137µs    p99=181µs    max=1.137ms
+files=3    4 KiB  append + fsync                       p50=298µs    p90=375µs    p99=5.512ms  max=48.852ms
+files=3    4 KiB  fallocate, overwrite + fdatasync     p50=220µs    p90=297µs    p99=424µs    max=25.565ms
+files=3    4 KiB  zero-filled, overwrite + fdatasync   p50=60µs     p90=82µs     p99=124µs    max=11.424ms
+files=3    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=59µs     p90=83µs     p99=133µs    max=27.264ms
+files=3    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=53µs     p90=73µs     p99=112µs    max=28.045ms
+files=3  128 KiB  append + fsync                       p50=394µs    p90=502µs    p99=1.316ms  max=19.209ms
+files=3  128 KiB  zero-filled, overwrite + fdatasync   p50=117µs    p90=160µs    p99=42.234ms max=93.051ms

@@ -3,8 +3,8 @@
 keel is a replicated key-value store and a Kubernetes operator that runs it.
 
 - **keel-kv** is the store. It uses the raft library of etcd
-  ([etcd-io/raft](https://github.com/etcd-io/raft) v3.7.0), with its own
-  write-ahead log, snapshots and an HTTP API.
+  ([etcd-io/raft](https://github.com/etcd-io/raft) v3.7.0) and has its own log,
+  its own merge tree on the disk, and an HTTP API.
 - **keel-operator** manages a `KVCluster` custom resource. It creates a
   StatefulSet, Services and a PodDisruptionBudget, changes the raft
   membership one member at a time when you scale, and does a rolling upgrade
@@ -15,149 +15,124 @@ file. The [known limits](#known-limits) section says what is not tested.
 
 ## Results
 
-### Kubernetes (kind), 2026-12-10
+The raw data and the commands are in the named folders. "Old" is commit 580419f,
+the version before the redesign of 2026-12-27, measured on the same machine.
+"New" is commit 19ba082.
 
-Machine: AMD Ryzen 7 4800H with Radeon Graphics, 16 hardware threads, Linux 6.12.118+deb13-amd64, rootless
-podman 5.4.2, kind v0.30.0, Kubernetes v1.34.0 (1 control plane and 3
-workers, all on this one machine). A 3-member KVCluster. Method:
-[docs/e2e.md](docs/e2e.md). Raw data and summary:
-[bench/results/e2e-kind-2026-12-10](bench/results/e2e-kind-2026-12-10).
+### Throughput and latency
 
-Failover is the time from the fault to the first acknowledged write that was
-sent after the old leader stopped answering. Writes go through the client
-Service.
+`bench/load` starts the members as separate processes on one machine, with real
+syncs, 256-byte values and 100,000 keys. In all three systems, a write is
+confirmed after a majority has synced it, and reads are linearizable. Operations
+per second (p50 / p99 in ms), median of 5 rounds in turns:
 
-| Fault | Count | p50 | p90 | p99 | max |
-|---|---|---|---|---|---|
-| Leader crash (process exits at once, no hand-off) | 100 | 1.22 s | 1.72 s | 2.95 s | 3.11 s |
-| Leader pod force-delete (`--grace-period=0 --force`) | 100 | 178 ms | 303 ms | 343 ms | 352 ms |
-| Leader isolated by the fault injector (time to first write) | 20 | 1.31 s | 1.68 s | 1.86 s | 1.86 s |
+| Load | Old | New | etcd 3.7.5 |
+|---|---|---|---|
+| 3 members, writes, 1 client | 739 (1.28 / 3.41) | 1,531 (0.58 / 2.38) | 1,390 (0.67 / 1.81) |
+| 3 members, writes, 64 clients | 2,414 (21.9 / 57.2) | 17,946 (3.18 / 10.1) | 11,357 (5.12 / 15.2) |
+| 3 members, writes, 256 clients | 2,500 (89.3 / 697) | 24,291 (9.14 / 31.8) | 15,767 (15.1 / 36.8) |
+| 3 members, reads, 1 client | 2,959 (0.33 / 0.46) | 4,383 (0.22 / 0.31) | 2,675 (0.37 / 0.50) |
+| 3 members, reads, 64 clients | 5,659 (9.10 / 21.8) | 35,409 (1.50 / 6.07) | 23,995 (2.34 / 7.27) |
+| 3 members, reads, 256 clients | 5,540 (36.2 / 76.0) | 43,775 (4.82 / 20.0) | 31,657 (7.35 / 20.6) |
+| 5 members, writes, 256 clients | 1,567 (140 / 1201) | 18,674 (12.1 / 38.5) | 11,987 (20.2 / 46.2) |
+| 5 members, reads, 256 clients | 3,786 (75.6 / 103) | 39,662 (5.34 / 21.3) | 28,608 (8.02 / 22.3) |
+| 3 members, 1,000 writes/s: latency only | 2.17 / 577 | 1.29 / 6.37 | 1.14 / 7.14 |
 
-The two kill rows differ for a reason. A force-delete removes the pod object
-at once, but the kubelet still stops the container with SIGTERM, and keel-kv
-hands off leadership on SIGTERM. So the force-delete row measures a graceful
-hand-off. The crash row is the real failure case: the followers wait for the
-election timeout (1 to 2 s with the default 100 ms tick).
+The machine is a GitHub runner with 4 CPUs (Xeon 8573C) and a virtual disk. The
+members and the clients share the CPUs. Everybody can do this again with
+`gh workflow run bench.yml`. There were three such runs on three machines. The
+table is the run in the middle, by writes with 256 clients;
+[all three are here](bench/results/2026-12-28-one-log-one-tree). In all of them
+keel had 1.2 to 1.6 times the throughput of etcd from 16 clients on. With one
+writing client the two are close, and etcd had the better p99 in two of the
+three runs.
 
-The crash tail is above 2 s. In the 2 slowest rounds (2.95 s and 3.11 s), the
-election itself took 2.90 s and 3.06 s, and each of them used two raft terms:
-the first election ended without a leader and a second one followed. The other
-97 rounds with a known term count used one term. The run did not keep the raft
-logs, so it does not show why those first elections failed. After a crash, the
-time until all 3 members were healthy again was p50 4.0 s and max 44.8 s. The
-max is one round in which the failover itself took 1.5 s. The run did not
-record why the third member took that long to be ready. See
-[docs/e2e.md](docs/e2e.md#slow-rounds-in-the-2026-12-10-runs).
+Why keel is faster than etcd here:
 
-Other results of the same run:
+- **A cheaper sync.** The log segments of keel are full of zeros before their
+  first use, so a sync changes no metadata of the file system. etcd reserves its
+  log space with `fallocate`, and then each sync also writes the journal of the
+  file system. On this runner the first kind takes 0.18 ms and the second 0.42 ms
+  (`machine.txt`).
+- **Less work for each request.** keel keeps no old versions of a key and no index
+  of all keys in memory, and it has no watch and no transactions. A store with
+  the functions of etcd loses a part of this advantage.
+- **Not the number of syncs.** Counted with ptrace, one write of one client costs
+  one sync on each member in all three systems. With 64 clients the syncs of all
+  members for each write are 2.1 (old), 0.34 (new) and 0.41 (etcd).
+- **Not the load tool.** The benchmark tool of etcd measures less for etcd (9,399
+  writes per second) than `bench/load` does (12,194) on the same machine.
 
-- Scale 3 to 5: 13.6 s until 5 members were healthy and the leader
-  reported members 1 to 5. Scale 5 to 3: 0.33 s until members 1 to
-  3 remained (the removed pods terminate after that). PVCs of removed
-  members were deleted.
-- Rolling upgrade (image tag change) under load: 9.3 s, 1
-  leader change(s) (leader sequence 1 then 2).
-- Isolated leader: a new leader in p50 1.26 s (max
-  1.82 s); the isolated leader stepped down in p50
-  1.65 s (max 1.98 s).
-- Acknowledged writes lost: 0 of 56669 acknowledged probe writes
-  (all phases: 55732 while leaders were killed, crashed or isolated, and 937
-  during the rolling upgrade), each read back with a linearizable read. This
-  test kills processes. It does not cut the power and does not damage files:
-  the log of that version could lose confirmed data in such a case (see
-  [Faults of older versions](#faults-of-older-versions)).
-- Linearizability: porcupine found every recorded history linearizable:
-  kills 41821 operations; crashes 40648 operations; partitions 4815 operations; upgrade 1139 operations. Each check took less than 0.1 s.
+In a run of 5 minutes with 3,000 writes of 1 KiB per second, the merges work all
+the time. keel had 0.86 ms / 23.3 ms (p50 / p99) and etcd 1.57 ms / 43.4 ms, median
+of 5 rounds. keel wrote 30 percent more bytes to the disk.
 
-A second, shorter run on the 1-node cluster of the Terraform module (same
-machine, `--phases=basic,kills,crashes --kills=20`, results in
-[bench/results/tf-kind-2026-12-10](bench/results/tf-kind-2026-12-10)):
-leader crash, 20 rounds, kill to first ack p50 1.29 s, p90 1.72 s, max
-1.88 s; leader pod force-delete, 20 rounds, p50 150 ms, p90 179 ms, max
-194 ms; 0 of 11495 acknowledged probe writes lost; porcupine Ok on 10176
-and 18668 operations.
+### Data larger than memory
 
-### The new log, on GitHub runners (2026-12-28)
+3 members with 4 GB of data each (4 million values of 1 KiB) and a limit of 512 MB
+of memory each, page cache included. 64 clients. Four runs on four machines, 100
+rounds together, no error:
 
-The runs above used the version before the repair of the log. The same test on
-hosted runners with 4 CPUs, 3-member KVCluster, 1 control plane and 3 workers
-([results](bench/results/e2e-github-2026-12-28)):
+| | Median of each run | Worst round |
+|---|---|---|
+| Writes per second | 6,374 to 7,411 | 2,023 |
+| Reads per second | 7,625 to 9,193 | 6,813 |
+| Restart of a member until it is ready | 2.0 to 3.2 s | 4.4 s |
 
-| Fault | Count | p50 | p99 | max |
-|---|---|---|---|---|
-| Leader crash | 100 | 1.17 s | 1.88 s | 1.92 s |
-| Leader pod force-delete | 100 | 104 ms | 136 ms | 144 ms |
-| Leader isolated | 20 | 1.11 s | 1.90 s | 1.90 s |
+The old version kept all data in memory, so it cannot do this. etcd is not made
+for it: with 2 GB for each member it was faster at first (15,444 reads and 7,850
+writes per second), but a restarted member was not ready after 5 minutes.
 
-0 of 70,852 acknowledged writes were lost, and porcupine found the histories
-(786,015 operations) linearizable. The version before the repair fails this test
-on the same runners: after 1 to 4 crashes a member does not start again, because
-two processes wrote to one log.
+### Failover on Kubernetes
 
-### Loopback, one process (2026-12-10)
+A 3-member KVCluster on kind, 1 control plane and 3 workers. The time is from
+the fault to the first confirmed write that was sent after the old leader
+stopped to answer. Method: [docs/e2e.md](docs/e2e.md).
 
-`cmd/failover-bench` runs a cluster in one process on loopback and kills the
-leader (the node stops; no hand-off). AMD Ryzen 5 3600 (12 threads), Linux
-7.3, default ticks. Files: [bench/results](bench/results).
+| Fault | Old log, repaired: p50 / p99 | New: p50 / p99 | New: max |
+|---|---|---|---|
+| Leader process dies, no hand-off | 1.17 s / 1.88 s (100 times) | 43 ms / 131 ms (200 times) | 141 ms |
+| Leader pod deleted (SIGTERM, hand-off) | 104 ms / 136 ms (100) | 83 ms / 125 ms (200) | 131 ms |
+| Leader isolated, no sign for the others | 1.11 s / 1.90 s (20) | 1.25 s / 1.79 s (40) | 1.79 s |
 
-| Cluster | Kills | p50 | p90 | p99 | max | File |
-|---|---|---|---|---|---|---|
-| 3 nodes | 60 | 1.21 s | 1.61 s | 1.84 s | 1.84 s | [failover-2026-12-10-3nodes.txt](bench/results/failover-2026-12-10-3nodes.txt) |
-| 5 nodes | 50 | 1.06 s | 1.33 s | 1.50 s | 1.50 s | [failover-2026-12-10-5nodes.txt](bench/results/failover-2026-12-10-5nodes.txt) |
-| 3 nodes, 10 ms tick | 50 | 132 ms | 167 ms | 360 ms | 360 ms | [failover-2026-12-10-3nodes-tick10ms.txt](bench/results/failover-2026-12-10-3nodes-tick10ms.txt) |
+Both columns are from [GitHub runners](bench/results/e2e-github-2026-12-28) with
+4 CPUs. The new one has two complete runs. On a laptop, the version before the
+repair had 1.22 s / 2.95 s for a crash
+([2026-12-10](bench/results/e2e-kind-2026-12-10)). On the GitHub runners that
+version did not finish: after 1 to 4 crashes two processes wrote to one log.
 
-Failover is almost all election timeout. Followers must miss heartbeats for a
-full randomized timeout before they campaign.
+A dead process closes its port, and the other members use this sign. A machine
+that is off or cut off gives no sign, so there the election timeout counts, as
+before.
 
-### Throughput
+Scale 3 to 5: 11.2 to 12.8 s. Rolling upgrade under load: 17.9 and 18.2 s
+(11.6 s with the old log).
 
-`bench/load` starts a cluster on loopback, runs closed-loop clients and
-measures keel and etcd in the same way: 3 members on one NVMe disk (ext4),
-real syncs, 256-byte values, 100,000 keys, reads linearizable in both. Members
-and clients share 6 cores of a Ryzen 7 4800H. This table is for commit 580419f
-(before the new log) and is the median of 3 runs. One point was measured again
-because a CPU quota had stopped the cluster. Raw results, 5 members, profile and
-commands: [bench/results/2026-12-27-baseline](bench/results/2026-12-27-baseline).
+### No lost writes
 
-| Clients | keel writes/s (p50 / p99 ms) | etcd 3.7.5 writes/s | keel reads/s | etcd 3.7.5 reads/s |
-|---:|---|---|---|---|
-| 1 | 76 (11.9 / 16.8) | 206 (3.6 / 14.9) | 2,323 (0.4 / 0.6) | 2,082 (0.5 / 0.7) |
-| 16 | 252 (51 / 94) | 775 (19 / 41) | 4,231 (3.0 / 7.3) | 11,277 (1.3 / 3.2) |
-| 64 | 930 (78 / 99) | 1,842 (32 / 63) | 4,168 (12 / 26) | 20,216 (2.9 / 7.7) |
-| 256 | 2,300 (119 / 449) | 6,270 (41 / 66) | 4,133 (48 / 94) | 27,583 (8.7 / 21.3) |
-
-etcd wins nearly every point. The raft loop of keel waits for each sync, and
-each read asks the majority on its own.
-
-`bench/compare.sh` measures several builds in turns on one machine. The same
-runs on a GitHub runner with `gh workflow run bench.yml`
-([bench.yml](.github/workflows/bench.yml)).
+- **Kubernetes**: 0 of 129,044 confirmed writes lost in 200 leader crashes, 200
+  pod deletes and 40 partitions. Porcupine found the history of 1.4 million
+  operations of 6 clients linearizable.
+- **Simulation**: 10,000 clusters with 59,577 power losses, 47,632 partitions and
+  193,432 leaders, no failure
+  ([counts](bench/results/2026-12-28-one-log-one-tree/simulation.txt)). The same
+  simulation finds each of 23 faults that a test plants in the code.
+- **Real files, simulated power loss** of all 3 members at the same time under
+  load, 15 times: 0 of 19,159 confirmed writes lost.
+- **Not done**: no real power cut. See [known limits](#known-limits).
 
 ### Monitoring
 
 ![Grafana dashboard during the failover load](docs/grafana.png)
 
-The screenshot is from Grafana in the cluster that `deploy/terraform`
-created on the kind test host (1 kind node), taken with headless Chromium on
-2026-12-10 while the e2e driver ran its leader kill and leader crash phases
-against that cluster (`--phases=basic,kills,crashes --kills=20`). The
-spikes in leader changes and request latency are the kills and crashes. The
-operator action panel shows only reconciles, because this load does not
-scale or upgrade the cluster.
+The dashboard on 2026-12-10, while the end-to-end test killed the leader. The
+spikes in leader changes and request latency are the kills.
 
 ### Test quality
 
-Mutation testing with gremlins on `internal/kv`, `internal/controller` and
-`internal/kvclient`: efficacy 87.6%, 97.6% and 100%
-(360 killed and 35 lived mutants in total, 91.1%). The gate was 80% per
-package. The run also covered `internal/history` (100%) and
-`internal/e2e` (82.6%). The 50 survivors of all five packages are 25
-equivalent mutants, 21 tuning values (timeouts, ratios, limits) and 4 gaps:
-1 has a test now, 2 need a file layer that can drop unsynced writes
-(fsync), and 1 is an early return after a snapshot restore that raft hides
-because it resends lost messages. Machine: a desktop (AMD Ryzen 5 3600),
-gremlins with 2 workers, `nice -n 19` and a 4 GB memory cap. Details and the triage of every
-survivor: [docs/mutation.md](docs/mutation.md).
+Mutation testing: a tool changes one operator or condition at a time, and the
+tests must fail. 81 to 100 percent for each package. Each survivor has a reason in
+[docs/mutation.md](docs/mutation.md).
 
 ## How it works
 
@@ -198,20 +173,30 @@ merge of files ends in the same way. One flush can run beside one merge, so a
 long merge does not stop the writes. After a crash the newest mark says which
 files count, and the member deletes all others.
 
+**When the merges fall behind**, the leader takes fewer writes. It counts the
+data that waits for a merge, on a majority of the members, and the more there is
+the lower is the rate. So the writes become slower, but they do not stop.
+
 **A follower that is too far behind** gets the table files as they are, block
 checksums included, over its own connection.
 
 **A dead leader.** When the port of the leader refuses connections and its
-streams are closed, the other members start the pre-vote at once. This is a
-hint and no proof: a member that still hears the leader refuses. If the machine
-is dead or cut off, there is no such sign, and the election timeout of 1 to 2 s
-counts.
+streams are closed, the other members start the pre-vote at once, one after the
+other. This is a hint and no proof: a member that still hears the leader
+refuses. If the machine is dead or cut off, there is no such sign, and the
+election timeout of 1 to 2 s counts.
+
+**The writes that were with the dead leader** are proposed again. The first
+entry of the new term proves which of them can never happen any more. So a
+client of another member gets a normal answer and no timeout.
 
 ### The log
 
 The log is a chain of frames in 16 MiB segments that are filled with zeros and
 synced before their first use. So a frame changes no metadata, and `fdatasync`
-is enough. On ext4 this is 4 times faster than a file that grows.
+is enough. On ext4 this is 4 times faster than a file that grows. All large
+files, segments and tables, are synced in steps of 512 KiB. A disk answers its
+syncs in order, so one sync of 16 MiB held up the writes of the clients.
 
 Frame *n+1* is written only after frame *n* is synced. So a good frame *n+1*
 proves that frame *n* was on the disk. At the start this separates a write that
@@ -265,6 +250,7 @@ first version of this design. In short:
 | `--tick`, `--election-ticks` | 100ms, 10 | election timeout is 1 to 2 s |
 | `--shutdown-timeout` | 5s | on SIGTERM a leader hands off leadership, then stops |
 | `--ready-max-lag` | 1000 | committed entries that may wait to be applied while `/readyz` says ready |
+| `--pprof-addr` | off | address for Go profiles (net/http/pprof) |
 | `--allow-crash` | false | enable `POST /admin/crash` (fault tests only) |
 
 ### Client API
@@ -379,33 +365,14 @@ already uses with rootless podman. The provider embeds its own copy of the
 kind library, which would be a second, untested path. Only the
 `hashicorp/helm` provider is downloaded.
 
-Result on the kind host of the e2e test, 2026-12-10, with the
-`hashicorp/helm` provider 3.x and kube-prometheus-stack 94.7.1. Logs of
-each try are not in the repo; this is the record:
-
-1. `terraform validate` passed.
-2. Apply with the 4-node kind config of the e2e test: `kind create cluster`
-   failed, because the host journal did not show the systemd start line of
-   the control-plane node. Fix: the node containers now use the k8s-file
-   log driver ([test/e2e/kind-containers.conf](test/e2e/kind-containers.conf)).
-3. Apply with 4 nodes again: complete, but the Prometheus config reloader
-   failed with "couldn't initialize inotify: too many open files". All
-   rootless kind nodes share the inotify limit of one host user. Then
-   `terraform destroy`: 6 resources destroyed.
-4. The module now uses a 1-node cluster
-   ([deploy/terraform/kind.yaml](deploy/terraform/kind.yaml)). Apply:
-   complete, all targets of the PodMonitor and the ServiceMonitor up.
-   During this try, `test/e2e/build.sh` deleted the Terraform state on the
-   host (fixed: it no longer removes `deploy/`), so this cluster was
-   deleted with `kind delete cluster`, not with `terraform destroy`.
-5. Clean cycle: `terraform init`, `terraform validate`, `terraform apply`
-   created 6 resources (kind cluster 41 s, images 33 s, Helm release
-   111 s). The e2e driver ran 20 leader kills and 20 leader crashes against
-   this cluster with no failures (results:
-   [bench/results/tf-kind-2026-12-10](bench/results/tf-kind-2026-12-10)).
-   The screenshot in [Monitoring](#monitoring) is from this run. Then
-   `terraform destroy`:
-   6 resources destroyed, no kind cluster left.
+Tested on 2026-12-10 with the `hashicorp/helm` provider 3.x and
+kube-prometheus-stack 94.7.1 on rootless podman: `terraform init`, `validate` and
+`apply` created 6 resources (kind cluster 41 s, images 33 s, Helm release 111 s),
+all monitoring targets were up, the end-to-end driver ran 20 leader kills and 20
+leader crashes ([results](bench/results/tf-kind-2026-12-10)), and `destroy`
+removed all 6 resources. The module uses a kind cluster with 1 node, because all
+rootless nodes share the inotify limit of one user, and 4 nodes with the
+monitoring stack need more than the default of 128 instances.
 
 The dashboard shows leader changes, the leader of each pod, the commit index,
 the apply lag (commit minus applied), the request rate by route and code,
@@ -501,8 +468,9 @@ power.
   host. The network between pods is a bridge on that host, with no real
   latency, loss or bandwidth limit. Real clusters on several machines will
   have higher and more variable numbers.
-- **Loopback numbers are not pod numbers.** The loopback benchmark runs all
-  nodes in one process.
+- **Throughput is for one machine too.** All members share one disk and the same
+  CPUs, and the network is loopback. With a real network each write also waits
+  for one round trip between the members.
 - **Crash model.** The crash test exits the process (`os.Exit`). The kernel
   keeps the page cache, so data that keel-kv wrote but the disk did not
   store yet survives. A power loss is tested only with a simulated disk.
@@ -520,10 +488,14 @@ power.
 - **A slow disk of the leader slows all writes.** The leader applies an entry
   only when its own log has it. It loses its place only when a sync takes
   longer than the election timeout.
+- **Overload.** When clients write faster than the disk can merge, keel-kv makes
+  the writes slower (`keel_kv_merge_debt` shows it). The rate that lasts is
+  much lower than the rate of a short test.
 - **Memory.** The log since the last flushes stays in memory, next to the memory
   tables. With the default of 64 MiB for a table a member needs 0.5 to 1 GiB
-  under a load of writes. Values are not cached: the page cache of the system
-  does this.
+  under a load of writes. keel-kv reads the memory limit of its container and
+  collects garbage earlier when it comes near. Values are not cached: the page
+  cache of the system does this.
 - **Less than etcd.** No history of old versions, no watch, no leases, no
   transactions over several keys except compare-and-swap of one key.
 - **No migration.** The data directories of versions before this one are
@@ -539,9 +511,7 @@ power.
   of a step in Kubernetes (a reconcile test resumes interrupted scale steps
   with a fake client, `TestResumesInterruptedScaleSteps`, but no e2e test
   kills the operator), and faults under more load than the small rate of the
-  e2e test (about 104 writes per second).
+  e2e test (about 750 operations per second).
 - **Terraform on one host only.** The module was applied on one machine
-  with rootless podman and a 1-node kind cluster. A 4-node cluster with
-  kube-prometheus-stack does not fit in the default inotify limit of one
-  host user (128 instances). The module was not tested with docker or on
-  a cloud cluster.
+  with rootless podman and a 1-node kind cluster, and not with docker or on a
+  cloud cluster.

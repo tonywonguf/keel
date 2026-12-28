@@ -10,7 +10,7 @@
 - [x] 2.1 Several members with a simulated network, clock and disk, driven by one seed
 - [x] 2.2 Check of the log, the tree, linearizability and lost writes at each step
 - [x] 2.3 Planted faults: each one must be found
-- [ ] 2.4 10,000 runs with the final code
+- [x] 2.4 10,000 runs with the final code
 
 ## 3. Real processes
 - [x] 3.1 Loop, log goroutine, jobs, peer streams, HTTP API, client
@@ -19,11 +19,11 @@
 
 ## 4. Kubernetes
 - [x] 4.1 Members found by address, new ids, learners first
-- [ ] 4.2 End-to-end run: 100 crashes, 100 kills, 20 partitions, two rounds of scaling, upgrade
+- [x] 4.2 End-to-end run: 100 crashes, 100 kills, 20 partitions, two rounds of scaling, upgrade
 
 ## 5. Numbers and switch
-- [ ] 5.1 Mutation runs for `lsm` and `store`
-- [ ] 5.2 Benchmarks: old, new and etcd, 5 rounds, with the number of syncs
-- [ ] 5.3 Data larger than memory, long run with a fixed rate, restart time
-- [ ] 5.4 README, diagram, feature map, known limits
+- [x] 5.1 Mutation runs for `lsm` and `store`
+- [x] 5.2 Benchmarks: old, new and etcd, 5 rounds, with the number of syncs
+- [x] 5.3 Data larger than memory, long run with a fixed rate, restart time
+- [x] 5.4 README, diagram, feature map, known limits
 - [x] 5.5 Remove `internal/kv`

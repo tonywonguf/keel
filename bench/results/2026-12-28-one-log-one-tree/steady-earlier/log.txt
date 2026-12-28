@@ -1,0 +1,15 @@
+2026-12-28T07:43:45Z steady, round 1, load 2.87 0.82 0.29 1/260 5348
+07:50:05 new n=3 run=1 put@3000 c=256     3000/s p50=1.12 p99=28.00 max=63.4 ms err=0 own_cpu=2.9 other_cpu=0.0
+07:56:48 etcd n=3 run=1 put@3000 c=256     3000/s p50=2.38 p99=17.23 max=72.4 ms err=0 own_cpu=3.4 other_cpu=0.2
+2026-12-28T07:56:50Z steady, round 2, load 12.83 11.33 6.77 1/257 5623
+08:03:09 new n=3 run=1 put@3000 c=256     3000/s p50=1.11 p99=28.27 max=62.0 ms err=0 own_cpu=2.9 other_cpu=0.0
+08:09:51 etcd n=3 run=1 put@3000 c=256     3000/s p50=2.49 p99=16.29 max=79.1 ms err=0 own_cpu=3.3 other_cpu=0.2
+2026-12-28T08:09:53Z steady, round 3, load 12.74 12.07 9.56 1/254 5920
+08:16:12 new n=3 run=1 put@3000 c=256     3000/s p50=1.11 p99=28.44 max=110.8 ms err=0 own_cpu=2.9 other_cpu=0.0
+08:22:55 etcd n=3 run=1 put@3000 c=256     3000/s p50=2.46 p99=17.75 max=78.1 ms err=0 own_cpu=3.3 other_cpu=0.2
+2026-12-28T08:22:57Z steady, round 4, load 12.72 12.81 11.12 1/255 6157
+08:29:16 new n=3 run=1 put@3000 c=256     3000/s p50=1.11 p99=27.99 max=56.7 ms err=0 own_cpu=2.9 other_cpu=0.0
+08:35:59 etcd n=3 run=1 put@3000 c=256     3000/s p50=2.29 p99=17.71 max=162.6 ms err=0 own_cpu=3.4 other_cpu=0.2
+2026-12-28T08:36:01Z steady, round 5, load 12.65 12.59 11.63 1/255 6381
+08:42:20 new n=3 run=1 put@3000 c=256     3000/s p50=1.11 p99=28.17 max=62.1 ms err=0 own_cpu=2.9 other_cpu=0.0
+08:49:04 etcd n=3 run=1 put@3000 c=256     3000/s p50=2.32 p99=18.35 max=102.5 ms err=0 own_cpu=3.4 other_cpu=0.2

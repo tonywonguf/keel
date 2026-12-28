@@ -1,0 +1,24 @@
+== 2026-12-28T07:44:20Z benchmark tool of etcd, put
+  Requests/sec:	9398.9731
+  50% in 0.0236 secs.
+  99% in 0.0710 secs.
+== 2026-12-28T07:44:41Z benchmark tool of etcd, range --consistency=l
+  Requests/sec:	17545.5333
+  50% in 0.0120 secs.
+  99% in 0.0417 secs.
+== 2026-12-28T07:46:38Z benchmark tool of etcd, put
+  Requests/sec:	9597.9670
+  50% in 0.0233 secs.
+  99% in 0.0672 secs.
+== 2026-12-28T07:46:59Z benchmark tool of etcd, range --consistency=l
+  Requests/sec:	17034.0886
+  50% in 0.0124 secs.
+  99% in 0.0419 secs.
+== 2026-12-28T07:48:57Z benchmark tool of etcd, put
+  Requests/sec:	9395.8619
+  50% in 0.0236 secs.
+  99% in 0.0691 secs.
+== 2026-12-28T07:49:19Z benchmark tool of etcd, range --consistency=l
+  Requests/sec:	17449.8212
+  50% in 0.0122 secs.
+  99% in 0.0408 secs.

@@ -435,6 +435,17 @@ func TestFullLeaderTakesNoWrites(t *testing.T) {
 	if now, _ := lead.storage.LastIndex(); now != last || !errors.Is(late.err, ErrTimeout) || len(lead.others) > 0 {
 		t.Errorf("last entry %d, then %d; answer %+v; %d proposals", last, now, late, len(lead.others))
 	}
+	// One round takes one message of another member. Else a round could take much
+	// more than the limit of the rate allows.
+	for range 3 {
+		msg := &pb.Message{Type: pb.MsgProp.Enum(), From: new(follower.id), LogTerm: new(lead.raw.BasicStatus().GetTerm()),
+			Entries: []*pb.Entry{{Type: pb.EntryNormal.Enum(), Data: command{op: opPut, key: "f", value: []byte("v")}.encode()}}}
+		lead.others = append(lead.others, proposal{msg, lead.now + 5})
+	}
+	if lead.propose(); len(lead.others) != 2 {
+		t.Errorf("%d of 3 messages wait after one round, want 2", len(lead.others))
+	}
+	g.run()
 	// A follower without room is not the one that decides.
 	follower.saved(nil, true, nil)
 	if res := g.write(follower, "d"); !res.ok {

@@ -1,0 +1,4 @@
+2026-12-28T10:19:42Z large, round 1, load 1.62 0.78 0.35 1/250 5205
+10:26:00 etcd n=3 run=1 get c=64     15444/s p50=3.74 p99=11.34 max=39.6 ms err=0 own_cpu=3.3 other_cpu=0.1
+10:26:25 etcd n=3 run=1 put c=64      7850/s p50=6.67 p99=27.53 max=110.6 ms err=0 own_cpu=3.0 other_cpu=0.2
+10:31:26 run 1: restart with 64 clients: member 1 is not ready: context deadline exceeded

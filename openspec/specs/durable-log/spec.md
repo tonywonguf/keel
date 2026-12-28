@@ -39,21 +39,6 @@ A restart SHALL NOT combine a commit index with log entries from another write.
 - **WHEN** a write replaces an uncommitted entry and raises the commit index over it, and the write is torn
 - **THEN** after the restart the commit index does not cover the old entry
 
-### Requirement: A snapshot counts only when the log says so
-A member SHALL use the snapshot that the newest mark in its log names, and SHALL NOT start from another one. After a restart the commit index SHALL be at least the index of that snapshot. If the file is missing or damaged, the start SHALL fail with an error that names the file.
-
-#### Scenario: Damaged snapshot
-- **WHEN** the snapshot file of the newest mark is damaged or missing
-- **THEN** the start fails, and the member does not serve an older state
-
-#### Scenario: Crash before the mark
-- **WHEN** power is lost after a snapshot file is complete and before its mark is synced
-- **THEN** the member starts from the older snapshot and its log, with nothing lost
-
-#### Scenario: Snapshot from the leader replaces entries of a lost term
-- **WHEN** a member has uncommitted entries of an old leader, installs a snapshot from the new leader that ends before or inside them, and restarts
-- **THEN** none of the old entries is in its log
-
 ### Requirement: A failed sync is final
 After a failed write or sync a member SHALL confirm nothing more and SHALL stop. The next start SHALL trust only what it reads from the disk, not from the page cache.
 
@@ -61,20 +46,27 @@ After a failed write or sync a member SHALL confirm nothing more and SHALL stop.
 - **WHEN** one sync fails and the next one would succeed
 - **THEN** no write after the failure is confirmed, and the restart recovers only state that is on the disk
 
-### Requirement: A snapshot is checked before it is used
-A member SHALL check a received snapshot completely before raft or the disk state depends on it. The size of a snapshot SHALL NOT be limited by the size of one message.
-
-#### Scenario: Damaged transfer
-- **WHEN** a snapshot arrives with a wrong checksum or stops early
-- **THEN** the member keeps its state and can still restart, and the leader sends the snapshot again
-
-#### Scenario: Large snapshot
-- **WHEN** the snapshot is larger than 64 MiB
-- **THEN** a lagging follower installs it
-
 ### Requirement: One process for each data directory
 A process SHALL take a lock on its data directory before it reads or writes anything there, and SHALL keep the lock until it ends. A second process SHALL wait for the lock and SHALL NOT serve, vote or write before it has the lock.
 
 #### Scenario: New pod next to the old container
 - **WHEN** Kubernetes starts the new pod of a member while the old container of the same member still runs on the same volume
 - **THEN** the new process waits until the old one has ended, and then starts with everything that the old one confirmed
+
+### Requirement: A copy from another member is checked before it is used
+A member SHALL check each block of the received table files, and SHALL sync them, before raft or its log depends on them. The size of a copy SHALL NOT be limited by the size of one message.
+
+#### Scenario: Damaged transfer
+- **WHEN** a file arrives with a wrong checksum or the stream stops early
+- **THEN** the member keeps its state, deletes the new files, and the leader sends them again
+
+#### Scenario: Entries of a lost term
+- **WHEN** a member has uncommitted entries of an old leader and takes a copy from the new leader
+- **THEN** none of the old entries is in its log after a restart
+
+### Requirement: Nothing is said in a term that the disk does not have
+A member SHALL send no message of a term before this term and its vote are on stable storage.
+
+#### Scenario: Power loss of a candidate
+- **WHEN** a member starts an election and loses power before its own vote is synced
+- **THEN** no other member has a message of this member from that term
