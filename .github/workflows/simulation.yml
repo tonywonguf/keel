@@ -1,0 +1,30 @@
+# The simulation with 10,000 clusters that nobody has seen before: the seeds
+# start at the number of the run times 100,000.
+name: simulation
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -c -o sim.test ./internal/store
+      - name: 4 processes with 2,500 clusters each
+        run: |
+          pids=()
+          for i in 0 1 2 3; do
+            ./sim.test -test.run 'TestSimulation$' -test.v -test.timeout 50m -sim.seeds 2500 \
+              -sim.first $((GITHUB_RUN_NUMBER * 100000 + i * 2500)) > "sim.$i.txt" 2>&1 &
+            pids+=($!)
+          done
+          bad=0
+          for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          cat sim.*.txt
+          exit $bad

@@ -1,0 +1,38 @@
+10,000 simulated clusters (seeds 2300000 to 2309999), no failure, commit 19ba082, 4 processes, about 355 s each,
+on a GitHub runner (4 CPUs). Each pull request runs 10,000 new seeds (.github/workflows/simulation.yml).
+go test ./internal/store -run 'TestSimulation$' -v -sim.seeds=2500 -sim.first=2300000 (then 2302500, 2305000, 2307500)
+
+ack held back                                 5464095
+all members lost power                           6662
+cluster that starts with one member              1668
+disk stalled                                    23190
+files after files                                   5
+files refused                                     589
+files sent                                      15497
+flush                                          379287
+flush on a full disk                            22876
+hint that the leader is dead                    56355
+illegal change of the members                    1588
+job of no use after files                         395
+job waits for the list of another job           16345
+leader refused writes                        10482451
+learner added                                   11542
+learner promoted                                 7758
+log kept for a slow member                    4782931
+member removed                                   5709
+merge                                           81682
+merge to level 2 or deeper                       5268
+new leader                                     193432
+old view read again                            160020
+partition                                       47632
+power lost                                      59577
+power lost at the start of a leader              7243
+power lost in a disk operation                  17060
+process killed                                  19322
+read                                          1848664
+start with files                                63937
+start without files                             48009
+stuck leader replaced                            3464
+write acknowledged                            3830857
+write refused                                  868451
+write with unknown outcome                    2017806

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -101,6 +102,10 @@ func (cl *cluster) measure(ctx context.Context, c config, op string, n int) (res
 	}
 	defer p.close()
 
+	if cl.trace != nil && op == "put" {
+		cl.trace.writing.Store(true)
+		defer cl.trace.writing.Store(false)
+	}
 	begin := time.Now()
 	start := begin.Add(c.warmup)
 	end := start.Add(c.duration)
@@ -162,7 +167,7 @@ func (cl *cluster) measure(ctx context.Context, c config, op string, n int) (res
 	if c.profile != "" {
 		prof = cl.saveProfiles(c.profile, fmt.Sprintf("%s-n%d-%s-c%d", c.label, c.nodes, op, n), c.duration)
 	}
-	cpu0, thr0, disk0 := cl.cpu(), throttledPeriods(), cl.written()
+	cpu0, thr0, disk0 := cl.cpu(), throttledPeriods(), diskWrites(c.data)
 	syncs := 0
 	if cl.syncs != nil {
 		syncs = cl.syncs.total()
@@ -171,7 +176,7 @@ func (cl *cluster) measure(ctx context.Context, c config, op string, n int) (res
 	if cl.syncs != nil {
 		res.Syncs = cl.syncs.total() - syncs
 	}
-	cpu1, thr1, disk1 := cl.cpu(), throttledPeriods(), cl.written()
+	cpu1, thr1, disk1 := cl.cpu(), throttledPeriods(), diskWrites(c.data)
 	res.MemberMB = cl.memory()
 	wg.Wait()
 	if prof != nil {
@@ -217,12 +222,23 @@ func (cl *cluster) measureRestart(ctx context.Context, c config) (result, error)
 	return res, nil
 }
 
-// written returns the bytes that all members sent to the disk.
-func (cl *cluster) written() (sum float64) {
-	for _, cmd := range cl.cmds {
-		sum += procField(cmd.Process.Pid, "io", "write_bytes:")
+// diskWrites returns the bytes that went to the disk with dir, from all programs.
+// The counter of a process (write_bytes) does not say this: a small write counts
+// as a whole folio of the page cache, which can be megabytes.
+func diskWrites(dir string) float64 {
+	var st syscall.Stat_t
+	if err := syscall.Stat(dir, &st); err != nil {
+		return 0
 	}
-	return sum
+	dev := uint64(st.Dev)
+	major, minor := dev>>8&0xfff, dev&0xff|dev>>12&0xfff00
+	b, _ := os.ReadFile(fmt.Sprintf("/sys/dev/block/%d:%d/stat", major, minor))
+	f := strings.Fields(string(b))
+	if len(f) < 7 {
+		return 0 // not one plain disk
+	}
+	sectors, _ := strconv.ParseFloat(f[6], 64)
+	return sectors * 512
 }
 
 // memory returns the resident memory of the largest member in MB.

@@ -48,10 +48,11 @@ func script() []Save {
 		{State: state(3, 2, 6)},
 		{State: state(3, 2, 8), Entries: entries(3, 9, 10, "replaces")},
 		{Entries: entries(3, 11, 20, strings.Repeat("b", 900))},
-		{State: state(3, 2, 18), Mark: &Mark{Index: 15, Term: 3}},
+		{State: state(3, 2, 18), Mark: &Mark{Index: 15, Term: 3, Data: "files"}},
 		{Entries: entries(3, 21, 22, huge)},
 		{Entries: entries(3, 23, 30, strings.Repeat("c", 900))},
-		{Mark: &Mark{Index: 18, Term: 3}, Entries: entries(3, 31, 31, "d")},
+		{Mark: &Mark{Index: 18, Term: 3}},
+		{Mark: &Mark{Index: 18, Term: 3, Data: "merged"}, Entries: entries(3, 31, 31, "d")},
 		{State: state(5, 0, 40), Mark: &Mark{Index: 40, Term: 5, Received: true}},
 		{Entries: entries(5, 41, 44, "e")},
 		{State: state(5, 0, 25), Mark: &Mark{Index: 27, Term: 5, Received: true}, Entries: entries(5, 28, 33, "f")},
@@ -514,6 +515,22 @@ func TestSavesShareOneSync(t *testing.T) {
 	}
 	if _, st := open(t, fs.PowerLoss(nil)); !same(st, expect(script())[6]) {
 		t.Errorf("state = %v", st)
+	}
+}
+
+// The next segment is prepared beside the writes of the clients. A sync of the
+// whole segment would hold up their syncs.
+func TestSegmentIsPreparedInSteps(t *testing.T) {
+	fs := disk.NewSim()
+	l, _, err := Open(fs, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if fs.LargestSync != disk.StepSize {
+		t.Errorf("one sync had %d bytes, want %d", fs.LargestSync, disk.StepSize)
 	}
 }
 

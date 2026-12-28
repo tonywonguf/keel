@@ -46,6 +46,7 @@ type config struct {
 	out      string
 	conns    int
 	profile  string
+	trace    string
 	basePort int
 	probe    bool
 	syncs    bool
@@ -72,13 +73,14 @@ type result struct {
 	P99      float64 `json:"p99_ms"`
 	P999     float64 `json:"p999_ms"`
 	Max      float64 `json:"max_ms"`
-	SyncMS   float64 `json:"disk_sync_p50_ms"`      // append 4 KiB + fsync, before the run
-	OwnCPU   float64 `json:"own_cpu_cores"`         // cluster and load generator
-	OtherCPU float64 `json:"other_cpu_cores"`       // everything else on the machine
-	WriteMB  float64 `json:"disk_write_mb_per_sec"` // all members together
-	MemberMB float64 `json:"member_mb"`             // resident memory of the largest member, at the end
-	Syncs    int     `json:"syncs,omitempty"`       // calls of all members, with -count-syncs
-	Throttle int     `json:"throttled_periods"`     // 100 ms periods in which a CPU quota stopped the cluster
+	SyncMS   float64 `json:"disk_sync_p50_ms"`        // append 4 KiB + fsync, before the run
+	WatchMS  float64 `json:"disk_watch_max_ms"`       // the longest write + sync of the load tool during the point
+	OwnCPU   float64 `json:"own_cpu_cores"`           // cluster and load generator
+	OtherCPU float64 `json:"other_cpu_cores"`         // everything else on the machine
+	WriteMB  float64 `json:"device_write_mb_per_sec"` // of the disk with the data, all programs
+	MemberMB float64 `json:"member_mb"`               // resident memory of the largest member, at the end
+	Syncs    int     `json:"syncs,omitempty"`         // calls of all members, with -count-syncs
+	Throttle int     `json:"throttled_periods"`       // 100 ms periods in which a CPU quota stopped the cluster
 	Discard  string  `json:"discarded,omitempty"`
 	FirstErr string  `json:"first_error,omitempty"`
 }
@@ -90,12 +92,15 @@ func (r result) noise() string {
 		return fmt.Sprintf("a CPU quota stopped the cluster in %d periods", r.Throttle)
 	case r.OtherCPU > maxOtherCPU:
 		return fmt.Sprintf("other programs used %.1f CPU cores", r.OtherCPU)
+	case r.WatchMS > maxWatch:
+		return fmt.Sprintf("the disk needed %.1f s for one write of the load tool", r.WatchMS/1000)
 	}
 	return ""
 }
 
 const (
 	maxOtherCPU = 1.5              // CPU cores
+	maxWatch    = 1000             // ms
 	maxTries    = 6                // for one point
 	quietWait   = 20 * time.Second // after a noisy try
 )
@@ -143,6 +148,7 @@ func parse(argv []string) (config, error) {
 	fs.StringVar(&c.out, "out", "", "append the results to this file")
 	fs.IntVar(&c.conns, "etcd-conns", 0, "gRPC connections to etcd (default: one per 4 clients)")
 	fs.StringVar(&c.profile, "profile", "", "keel only: write a CPU profile of each member for each point into this directory")
+	fs.StringVar(&c.trace, "trace", "", "keel only: write the metrics and the memory of each member every second to PREFIX.jsonl, and all goroutines when writes stop for 3 s")
 	fs.IntVar(&c.basePort, "base-port", 21000, "first TCP port of the cluster")
 	fs.BoolVar(&c.probe, "probe", false, "only measure the sync latency of the disk under -data, for several ways to write")
 	fs.BoolVar(&c.syncs, "count-syncs", false, "count the sync calls of all members with ptrace; only the count is useful then")
@@ -195,7 +201,7 @@ func run(ctx context.Context, c config) error {
 	return nil
 }
 
-func oneRun(ctx context.Context, c config, n int) error {
+func oneRun(ctx context.Context, c config, n int) (err error) {
 	dir, err := os.MkdirTemp(c.data, "load-")
 	if err != nil {
 		return err
@@ -205,6 +211,11 @@ func oneRun(ctx context.Context, c config, n int) error {
 	if err != nil {
 		return err
 	}
+	watch, err := watchDisk(filepath.Join(dir, "watch"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, watch.stop()) }()
 	cl, err := startCluster(c, dir)
 	if err != nil {
 		return err
@@ -213,27 +224,37 @@ func oneRun(ctx context.Context, c config, n int) error {
 	if err := cl.waitReady(ctx, 30*time.Second); err != nil {
 		return err
 	}
+	if c.trace != "" {
+		if cl.trace, err = startTrace(cl, c.trace); err != nil {
+			return err
+		}
+		defer close(cl.trace.end)
+	}
 	if err := preload(ctx, c, cl); err != nil {
-		return fmt.Errorf("preload: %w", err)
+		return fmt.Errorf("preload: %w%s", err, cl.dead())
 	}
 	for _, op := range c.ops {
 		for _, clients := range c.clients {
 			for try := 1; ; try++ {
 				var r result
+				watch.take()
 				if op == "restart" {
 					r, err = cl.measureRestart(ctx, c)
 				} else {
 					r, err = cl.measure(ctx, c, op, clients)
 				}
 				if err != nil {
-					return fmt.Errorf("%s with %d clients: %w", op, clients, err)
+					return fmt.Errorf("%s with %d clients: %w%s", op, clients, err, cl.dead())
 				}
-				r.Run, r.SyncMS = n, sync
+				r.Run, r.SyncMS, r.WatchMS = n, sync, float64(watch.take().Microseconds())/1000
 				if !c.syncs { // noise does not change the count
 					r.Discard = r.noise()
 				}
 				if err := emit(c.out, r); err != nil {
 					return err
+				}
+				if r.Errors > 0 && c.out != "" {
+					cl.keepLogs(fmt.Sprintf("%s-errors-%s-n%d-run%d-%s-c%d", c.out, c.label, c.nodes, n, op, clients))
 				}
 				if r.Discard == "" {
 					break

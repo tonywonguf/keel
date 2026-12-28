@@ -1,0 +1,21 @@
+commit: 19ba08277056eb7fd174f9800ff0dffec3452c7b
+cpu: INTEL(R) XEON(R) PLATINUM 8573C, 4 CPUs
+memory: 15982 MiB
+kernel: 7.0.0-1020-azure
+disk: /dev/sda1 ext4   rw,relatime,discard,journal_async_commit,errors=remount-ro,commit=30,data=writeback,  103G free
+NAME  SIZE ROTA MODEL
+sda   150G    1 Virtual Disk
+files=1    4 KiB  append + fsync                       p50=446µs    p90=541µs    p99=1.045ms  max=3.862ms
+files=1    4 KiB  fallocate, overwrite + fdatasync     p50=414µs    p90=496µs    p99=695µs    max=1.167ms
+files=1    4 KiB  zero-filled, overwrite + fdatasync   p50=134µs    p90=176µs    p99=241µs    max=335µs
+files=1    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=140µs    p90=173µs    p99=276µs    max=994µs
+files=1    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=131µs    p90=149µs    p99=183µs    max=3.859ms
+files=1  128 KiB  append + fsync                       p50=796µs    p90=1.035ms  p99=1.146ms  max=1.486ms
+files=1  128 KiB  zero-filled, overwrite + fdatasync   p50=714µs    p90=822µs    p99=1.012ms  max=1.052ms
+files=3    4 KiB  append + fsync                       p50=513µs    p90=702µs    p99=2.379ms  max=189.707ms
+files=3    4 KiB  fallocate, overwrite + fdatasync     p50=441µs    p90=578µs    p99=776µs    max=1.019ms
+files=3    4 KiB  zero-filled, overwrite + fdatasync   p50=217µs    p90=247µs    p99=303µs    max=1.594ms
+files=3    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=136µs    p90=225µs    p99=246µs    max=770µs
+files=3    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=145µs    p90=235µs    p99=355µs    max=4.757ms
+files=3  128 KiB  append + fsync                       p50=2.007ms  p90=2.965ms  p99=3.651ms  max=4.944ms
+files=3  128 KiB  zero-filled, overwrite + fdatasync   p50=1.016ms  p90=2.013ms  p99=2.857ms  max=61.922ms

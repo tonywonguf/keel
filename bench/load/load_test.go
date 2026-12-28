@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,6 +66,14 @@ func TestRestartAndProcFields(t *testing.T) {
 		t.Skip(err)
 	}
 	defer cl.stop()
+	if _, err := out.WriteString("a reason"); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(t.TempDir(), "kept")
+	cl.keepLogs(kept)
+	if b, err := os.ReadFile(kept + "-m1.log"); err != nil || string(b) != "a reason" {
+		t.Errorf("kept log = %q, %v", b, err)
+	}
 	if mb := cl.memory(); mb <= 0 || mb > 100 {
 		t.Errorf("memory of sleep = %v MB", mb)
 	}
@@ -76,11 +87,45 @@ func TestRestartAndProcFields(t *testing.T) {
 	if now := cl.cmds[0]; now.Process.Pid == old.Process.Pid || !slices.Equal(now.Args, old.Args) {
 		t.Errorf("the new process: %v", now)
 	}
-	if v := procField(os.Getpid(), "io", "write_bytes:"); v < 0 {
-		t.Errorf("written = %v", v)
-	}
 	if v := procField(os.Getpid(), "status", "no such field"); v != 0 {
 		t.Errorf("missing field = %v", v)
+	}
+}
+
+// 1 MiB in small pieces is a bit more than 1 MiB on the disk, and not many
+// times more. Other programs write too, so the test takes the best of ten.
+func TestDiskWrites(t *testing.T) {
+	dir := "." // the temporary directory can be in memory
+	if diskWrites(dir) == 0 {
+		t.Skip("no counter for this disk")
+	}
+	best := math.Inf(1)
+	for range 10 {
+		before := diskWrites(dir)
+		f, err := os.CreateTemp(dir, "disk-writes-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(f.Name())
+		for range 1024 {
+			if _, err := f.Write(make([]byte, 1024)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if n := diskWrites(dir) - before; n < 1<<20 {
+			t.Fatalf("%v bytes on the disk after a sync of 1 MiB", n)
+		} else {
+			best = min(best, n)
+		}
+	}
+	if best > 4<<20 {
+		t.Errorf("%v bytes for 1 MiB", best)
+	}
+	if v := diskWrites("no such directory"); v != 0 {
+		t.Errorf("missing directory = %v", v)
 	}
 }
 
@@ -237,10 +282,56 @@ func TestNoise(t *testing.T) {
 		{result{OtherCPU: maxOtherCPU}, false},
 		{result{OtherCPU: maxOtherCPU + 0.1}, true},
 		{result{Throttle: 1}, true},
+		{result{WatchMS: maxWatch}, false},
+		{result{WatchMS: maxWatch + 1}, true},
 	} {
 		if got := tc.r.noise(); (got != "") != tc.want {
 			t.Errorf("noise of %+v = %q, want a reason: %v", tc.r, got, tc.want)
 		}
+	}
+}
+
+// A write that takes long counts while it runs and one time after its end.
+func TestDiskWatch(t *testing.T) {
+	w := &diskWatch{end: make(chan struct{}), done: make(chan struct{})}
+	tick, started, release := make(chan time.Time), make(chan bool), make(chan error)
+	go func() {
+		defer close(w.done)
+		w.watch(tick, func() error { started <- true; return <-release })
+	}()
+	if d := w.take(); d != 0 {
+		t.Errorf("nothing was written, but the longest write took %v", d)
+	}
+	tick <- time.Now()
+	<-started
+	time.Sleep(20 * time.Millisecond)
+	if d := w.take(); d < 20*time.Millisecond {
+		t.Errorf("a write that runs since 20 ms: %v", d)
+	}
+	release <- nil
+	tick <- time.Now() // the first write is over
+	<-started
+	if d := w.take(); d < 20*time.Millisecond {
+		t.Errorf("the write that ended: %v", d)
+	}
+	if d := w.take(); d >= 20*time.Millisecond {
+		t.Errorf("the write that ended counts two times: %v", d)
+	}
+	release <- os.ErrClosed
+	if err := w.stop(); err != os.ErrClosed {
+		t.Errorf("stop = %v, want the error of the write", err)
+	}
+	onDisk, err := watchDisk(filepath.Join(t.TempDir(), "watch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); onDisk.take() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no write in 20 s")
+		}
+	}
+	if err := onDisk.stop(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -316,5 +407,58 @@ func TestFixedRateCountsTheWait(t *testing.T) {
 	}
 	if r.P90 < 50 || r.Max < 140 {
 		t.Errorf("p90 = %v ms, max = %v ms: the stall of 150 ms is hidden", r.P90, r.Max)
+	}
+}
+
+// The tracer writes one line for each member, and saves the goroutines when no
+// write is committed for 3 seconds while clients write.
+func TestTracer(t *testing.T) {
+	commit := 7
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			fmt.Fprintf(w, "# HELP x\nkeel_kv_commit_index %d\nkeel_kv_merge_debt 2.5\nother 1\n", commit)
+		} else {
+			fmt.Fprint(w, "goroutine 1")
+		}
+	}))
+	defer srv.Close()
+	cmd := newCmd("/bin/sleep", []string{"60"}, nil)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	var out bytes.Buffer
+	tr := &tracer{
+		cl:     &cluster{urls: []string{srv.URL}, pprof: []string{srv.URL}, cmds: []*exec.Cmd{cmd}},
+		prefix: filepath.Join(t.TempDir(), "x"), out: json.NewEncoder(&out),
+	}
+	stall := tr.prefix + "-stall1-m1.txt"
+	saved := func() bool { _, err := os.Stat(stall); return err == nil }
+	for range 5 { // nobody writes
+		tr.sample()
+	}
+	tr.writing.Store(true)
+	for range 5 { // writes go on
+		commit++
+		tr.sample()
+	}
+	tr.sample()
+	tr.sample()
+	if saved() {
+		t.Fatal("goroutines saved without a pause of 3 seconds")
+	}
+	tr.sample()
+	if !saved() {
+		t.Fatal("no goroutines after a pause of 3 seconds")
+	}
+	var row map[string]any
+	if err := json.NewDecoder(&out).Decode(&row); err != nil {
+		t.Fatal(err)
+	}
+	if row["commit"] != 7.0 || row["debt"] != 2.5 || row["m"] != 1.0 || row["rss"] == 0.0 {
+		t.Errorf("row %v", row)
+	}
+	if got := pressure("some avg10=0.00 total=5\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1500000\n"); got != 1.5 {
+		t.Errorf("pressure %v", got)
 	}
 }

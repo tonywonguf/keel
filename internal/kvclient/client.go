@@ -34,7 +34,10 @@ type Status struct {
 // Each call takes the base URL of one pod, for example http://kv-0.kv-peer.ns.svc:8080.
 type Client interface {
 	Status(ctx context.Context, endpoint string) (*Status, error)
-	AddMember(ctx context.Context, endpoint string, id uint64, peerURL string) error
+	// AddLearner adds a member without a vote. The cluster gives it a new raft id.
+	AddLearner(ctx context.Context, endpoint, peerURL string) error
+	// Promote gives a learner its vote.
+	Promote(ctx context.Context, endpoint string, id uint64) error
 	RemoveMember(ctx context.Context, endpoint string, id uint64) error
 	TransferLeader(ctx context.Context, endpoint string, to uint64) error
 }
@@ -70,9 +73,14 @@ func (c *HTTPClient) Status(ctx context.Context, endpoint string) (*Status, erro
 	return &st, nil
 }
 
-// AddMember calls POST /members/add.
-func (c *HTTPClient) AddMember(ctx context.Context, endpoint string, id uint64, peerURL string) error {
-	return c.post(ctx, endpoint, "/members/add", map[string]any{"id": id, "peer_url": peerURL})
+// AddLearner calls POST /members/add.
+func (c *HTTPClient) AddLearner(ctx context.Context, endpoint, peerURL string) error {
+	return c.post(ctx, endpoint, "/members/add", map[string]any{"peer_url": peerURL, "learner": true})
+}
+
+// Promote calls POST /members/promote.
+func (c *HTTPClient) Promote(ctx context.Context, endpoint string, id uint64) error {
+	return c.post(ctx, endpoint, "/members/promote", map[string]any{"id": id})
 }
 
 // RemoveMember calls POST /members/remove.

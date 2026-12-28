@@ -29,6 +29,18 @@ driver pod. When the driver ends, `run.sh` copies `/results` out of the pod
 with `kubectl cp`, together with the operator log, the keel-kv logs and the
 host and cluster versions (`env.txt`).
 
+On GitHub the same test runs on a hosted runner with 4 CPUs, with Docker in
+place of podman ([.github/workflows/e2e.yml](../.github/workflows/e2e.yml)).
+Each pull request gets a short run. The results are an artifact of the run:
+
+```sh
+gh workflow run e2e.yml --ref BRANCH -f kills=100 -f partitions=20
+gh run download RUN-ID
+```
+
+On one machine with Go and kind, `test/e2e/build.sh` without a host only builds,
+and `KIND_EXPERIMENTAL_PROVIDER=docker test/e2e/run.sh` runs.
+
 A saved history can be checked again on any machine with Go:
 
 ```sh
@@ -45,19 +57,23 @@ and the fault injector. It runs these phases in order:
 1. **basic**: wait until the KVCluster is Running with 3 ready members; 20
    puts and reads and one compare-and-swap through the Service.
 2. **scale**: set `spec.replicas` to 5 and wait until 5 members are healthy,
-   the leader reports members 1 to 5 and 5 PVCs exist; then back to 3
-   (members 1 to 3, 3 PVCs). The time is from the patch until the members and
-   the KVCluster status are right. Removed pods may still be terminating.
+   the members of the leader are exactly the 5 pods, all with a vote, and 5
+   PVCs exist; then back to 3. Then the same a second time: the pods come back
+   with the same names and need new raft ids. The time is from the patch until
+   the members and the KVCluster status are right. Removed pods may still be
+   terminating.
 3. **kills**: force-delete the leader pod (`gracePeriodSeconds: 0`, the same
    request as `kubectl delete pod --grace-period=0 --force`). Note: the
    kubelet still stops the container with SIGTERM first, and keel-kv hands
    off leadership on SIGTERM. So this phase mostly measures a graceful
    hand-off, not a crash.
 4. **crashes**: call `POST /admin/crash` on the leader. keel-kv exits at once
-   (`os.Exit`), with no hand-off, like a SIGKILL. The followers must detect
-   the loss with the election timeout. After the measurement the driver
-   force-deletes the crashed pod, so that the next round does not wait for a
-   CrashLoopBackOff delay.
+   (`os.Exit`), with no hand-off, like a SIGKILL. The machine still answers
+   and refuses connections, and that is the sign for the followers. After the
+   measurement the driver force-deletes the crashed pod, so that the next round
+   does not wait for a CrashLoopBackOff delay. Kubernetes starts the new pod
+   while the old container can still run. This tests the lock on the data
+   directory too.
 5. **partitions**: call `POST /admin/partition` on the leader with all other
    member ids. The leader then drops all raft traffic to and from them. The
    driver waits for a new leader, checks that the isolated leader steps down

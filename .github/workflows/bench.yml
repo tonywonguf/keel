@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: parts of bench/compare.sh
+        description: parts of bench/compare.sh, or crosscheck
         default: "main rate"
       rounds:
         description: how many times each part runs
@@ -20,6 +20,12 @@ on:
       keys:
         description: number of keys for the parts "large" and "steady" (empty = their default)
         default: ""
+      old:
+        description: commit of the version that is called "old"
+        default: "580419f2bc5784ae87f8e667ec4c27a3771b26a1"
+      memory:
+        description: memory limit of each member in the part "large"
+        default: "512M"
 permissions:
   contents: read
 jobs:
@@ -32,9 +38,11 @@ jobs:
       ROUNDS: ${{ inputs.rounds }}
       SYSTEMS: ${{ inputs.systems }}
       KEYS: ${{ inputs.keys }}
-      OLD: 580419f2bc5784ae87f8e667ec4c27a3771b26a1
+      MEMORY: ${{ inputs.memory }}
+      OLD: ${{ inputs.old }}
       ETCD: v3.7.5
       ETCD_SHA256: c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4
+      ETCD_COMMIT: fa584c3d18508839a18415675572391aeacd0646
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,12 +61,25 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/etcd.tgz" "https://github.com/etcd-io/etcd/releases/download/$ETCD/etcd-$ETCD-linux-amd64.tar.gz"
           echo "$ETCD_SHA256  $RUNNER_TEMP/etcd.tgz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/etcd.tgz" -C bin --strip-components=1 "etcd-$ETCD-linux-amd64/etcd"
+      - name: Benchmark tool of etcd
+        if: contains(inputs.parts, 'crosscheck')
+        run: |
+          git clone -q --depth 1 -b "$ETCD" https://github.com/etcd-io/etcd "$RUNNER_TEMP/etcd"
+          test "$(git -C "$RUNNER_TEMP/etcd" rev-parse HEAD)" = "$ETCD_COMMIT"
+          (cd "$RUNNER_TEMP/etcd" && go build -trimpath -o "$GITHUB_WORKSPACE/bin/benchmark" ./tools/benchmark)
       - name: Room and memory limits for the part "large"
         if: contains(inputs.parts, 'large')
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo loginctl enable-linger "$USER" # systemd-run --user needs it
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Make a sync flush the cache of the disk
+        # The runner image mounts its disk with nobarrier. A sync is very fast
+        # then, but a power loss could lose what it wrote.
+        run: |
+          m=$(findmnt -no TARGET -T "$RUNNER_TEMP")
+          sudo mount -o remount,barrier=1 "$m"
+          ! findmnt -no OPTIONS "$m" | grep -qE 'nobarrier|barrier=0'
       - name: Describe the machine
         run: |
           {
@@ -69,6 +90,7 @@ jobs:
             echo "disk: $(findmnt -no SOURCE,FSTYPE,OPTIONS -T "$RUNNER_TEMP"), $(df -h --output=avail "$RUNNER_TEMP" | tail -1) free"
             lsblk -do NAME,SIZE,ROTA,MODEL
           } | tee out/machine.txt
+          bin/load -probe -data "$RUNNER_TEMP" | tee -a out/machine.txt
       - name: Measure
         run: |
           pairs=()
@@ -76,12 +98,20 @@ jobs:
           for r in $(seq "$ROUNDS"); do
             for part in $PARTS; do
               echo "$(date -u +%FT%TZ) $part, round $r, load $(cat /proc/loadavg)"
-              LOAD=$PWD/bin/load bench/compare.sh "$part" "$RUNNER_TEMP/data" out "${pairs[@]}"
+              export LOAD=$PWD/bin/load
+              if [ "$part" = crosscheck ]; then
+                bench/crosscheck.sh "$RUNNER_TEMP/data" out bin/etcd bin/benchmark
+              else
+                bench/compare.sh "$part" "$RUNNER_TEMP/data" out "${pairs[@]}"
+              fi
             done
           done 2>&1 | tee out/log.txt
+      - name: Kernel log
+        if: always()
+        run: sudo dmesg --ctime | tail -200 > out/dmesg.txt
       - name: Report
         if: always()
-        run: for f in out/*.jsonl; do echo "## $f"; bin/load -report "$f"; done | tee out/report.md
+        run: for f in out/*.jsonl; do [[ $f == *-trace.jsonl ]] || { echo "## $f"; bin/load -report "$f"; }; done | tee out/report.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

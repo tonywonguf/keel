@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tonywonguf/keel/internal/kv"
+	"github.com/tonywonguf/keel/internal/store"
 )
 
 type options struct {
@@ -54,12 +54,12 @@ type cluster struct {
 	peers      map[uint64]string
 	clientAddr map[uint64]string
 	peerAddr   map[uint64]string
-	nodes      map[uint64]*kv.Node
+	nodes      map[uint64]*store.Node
 	hc         *http.Client
 }
 
 func (c *cluster) start(id uint64, pl, cl net.Listener) error {
-	cfg := kv.Config{
+	cfg := store.Config{
 		ID: id, Peers: c.peers, DataDir: filepath.Join(c.opts.dataDir, fmt.Sprintf("n%d", id)),
 		ClientAddr: c.clientAddr[id], PeerAddr: c.peerAddr[id],
 		ClientListener: cl, PeerListener: pl,
@@ -69,8 +69,8 @@ func (c *cluster) start(id uint64, pl, cl net.Listener) error {
 	}
 	var err error
 	for range 100 {
-		var n *kv.Node
-		if n, err = kv.Start(cfg); err == nil {
+		var n *store.Node
+		if n, err = store.Start(cfg); err == nil {
 			c.nodes[id] = n
 			return nil
 		}
@@ -82,7 +82,7 @@ func (c *cluster) start(id uint64, pl, cl net.Listener) error {
 func newCluster(o options) (*cluster, error) {
 	c := &cluster{
 		opts: o, peers: map[uint64]string{}, clientAddr: map[uint64]string{},
-		peerAddr: map[uint64]string{}, nodes: map[uint64]*kv.Node{},
+		peerAddr: map[uint64]string{}, nodes: map[uint64]*store.Node{},
 		hc: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 64}},
 	}
 	pls, cls := map[uint64]net.Listener{}, map[uint64]net.Listener{}
@@ -108,8 +108,8 @@ func newCluster(o options) (*cluster, error) {
 	return c, nil
 }
 
-func (c *cluster) client(id uint64) *kv.Client {
-	return &kv.Client{BaseURL: "http://" + c.clientAddr[id], HTTP: c.hc}
+func (c *cluster) client(id uint64) *store.Client {
+	return &store.Client{BaseURL: "http://" + c.clientAddr[id], HTTP: c.hc}
 }
 
 // stableLeader waits until all live nodes agree on a leader and are ready.

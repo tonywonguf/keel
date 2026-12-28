@@ -2,7 +2,6 @@ package disk
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 )
@@ -38,7 +37,24 @@ func openFile(path string, flag int) (File, error) {
 	return osFile{f}, nil
 }
 
-func (o osFS) Open(name string) (io.ReadCloser, error) { return os.Open(o.path(name)) }
+func (o osFS) Open(name string) (Reader, error) {
+	f, err := os.Open(o.path(name))
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return osReader{f, st.Size()}, nil
+}
+
+type osReader struct {
+	*os.File
+	size int64
+}
+
+func (r osReader) Size() int64 { return r.size }
 
 func (o osFS) Rename(from, to string) error { return os.Rename(o.path(from), o.path(to)) }
 

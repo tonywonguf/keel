@@ -17,7 +17,7 @@ func TestHTTPClient(t *testing.T) {
 		switch r.URL.Path {
 		case "/status":
 			_, _ = w.Write([]byte(`{"id":2,"leader":1,"term":4,"commit":9,"applied":8,"members":[{"id":1,"peer_url":"http://a:2380"},{"id":2,"peer_url":"http://b:2380"}]}`))
-		case "/members/add", "/members/remove", "/leader/transfer":
+		case "/members/add", "/members/promote", "/members/remove", "/leader/transfer":
 			var m map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
 				http.Error(w, err.Error(), 400)
@@ -44,7 +44,10 @@ func TestHTTPClient(t *testing.T) {
 	if st.ID != 2 || st.Leader != 1 || st.Term != 4 || st.Commit != 9 || st.Applied != 8 || len(st.Members) != 2 || st.Members[1].PeerURL != "http://b:2380" {
 		t.Fatalf("bad status %+v", st)
 	}
-	if err := c.AddMember(ctx, srv.URL, 4, "http://d:2380"); err != nil {
+	if err := c.AddLearner(ctx, srv.URL, "http://d:2380"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Promote(ctx, srv.URL, 4); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.RemoveMember(ctx, srv.URL, 4); err != nil {
@@ -56,7 +59,7 @@ func TestHTTPClient(t *testing.T) {
 	if err := c.TransferLeader(ctx, srv.URL, 9); err == nil {
 		t.Fatal("want error for HTTP 409")
 	}
-	want := []string{"GET /status", "POST /members/add", "POST /members/remove", "POST /leader/transfer", "POST /leader/transfer"}
+	want := []string{"GET /status", "POST /members/add", "POST /members/promote", "POST /members/remove", "POST /leader/transfer", "POST /leader/transfer"}
 	if len(got) != len(want) {
 		t.Fatalf("calls %v", got)
 	}
@@ -65,14 +68,17 @@ func TestHTTPClient(t *testing.T) {
 			t.Fatalf("call %d = %q, want %q", i, got[i], want[i])
 		}
 	}
-	if bodies[0]["id"].(float64) != 4 || bodies[0]["peer_url"] != "http://d:2380" {
+	if bodies[0]["id"] != nil || bodies[0]["learner"] != true || bodies[0]["peer_url"] != "http://d:2380" {
 		t.Fatalf("add body %v", bodies[0])
 	}
 	if bodies[1]["id"].(float64) != 4 {
-		t.Fatalf("remove body %v", bodies[1])
+		t.Fatalf("promote body %v", bodies[1])
 	}
-	if bodies[2]["to"].(float64) != 2 {
-		t.Fatalf("transfer body %v", bodies[2])
+	if bodies[2]["id"].(float64) != 4 {
+		t.Fatalf("remove body %v", bodies[2])
+	}
+	if bodies[3]["to"].(float64) != 2 {
+		t.Fatalf("transfer body %v", bodies[3])
 	}
 }
 
@@ -89,7 +95,7 @@ func TestHTTPClientErrors(t *testing.T) {
 	if _, err := c.Status(context.Background(), srv.URL); err == nil {
 		t.Fatal("want decode error")
 	}
-	if err := c.AddMember(context.Background(), srv.URL, 1, "u"); err == nil {
+	if err := c.AddLearner(context.Background(), srv.URL, "u"); err == nil {
 		t.Fatal("want HTTP 500 error")
 	}
 	srv.Close()

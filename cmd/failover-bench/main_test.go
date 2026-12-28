@@ -135,9 +135,9 @@ func TestNewLeaderWaitsForTheTimeout(t *testing.T) {
 	}
 }
 
-// TestRunFewKills runs the bench end to end with fast ticks and 3 kills.
+// TestRunFewKills runs the bench end to end with 3 kills.
 func TestRunFewKills(t *testing.T) {
-	const tick, electionTicks = 10 * time.Millisecond, 10
+	const tick, electionTicks = 100 * time.Millisecond, 10
 	var out, raftLog bytes.Buffer
 	samples, err := run(options{nodes: 3, kills: 3, tick: tick, electionTicks: electionTicks,
 		attemptEvery: 5 * time.Millisecond, dataDir: t.TempDir(),
@@ -154,14 +154,15 @@ func TestRunFewKills(t *testing.T) {
 	if len(samples) != 3 {
 		t.Fatalf("samples = %d", len(samples))
 	}
-	// A follower starts its election timer at the last heartbeat, not at the
-	// kill, and counts whole ticks. The heartbeat can be one tick old at the
-	// kill and the first tick after it can come at once, so the failover can
-	// be up to two ticks shorter than the election timeout.
-	const floor = (electionTicks - 2) * tick
+	// A closed port tells the others that the process is gone, so they do not
+	// wait for the election timeout. On a busy machine one kill can be slower.
+	fast := 0
 	for _, s := range samples {
-		if s.failover < floor || s.failover > 10*time.Second {
-			t.Errorf("failover = %v, want %v to 10s", s.failover, floor)
+		if s.failover < electionTicks*tick {
+			fast++
+		}
+		if s.failover <= 0 || s.failover > 10*time.Second {
+			t.Errorf("failover = %v", s.failover)
 		}
 		if s.election > s.failover+50*time.Millisecond {
 			t.Errorf("election %v after failover %v", s.election, s.failover)
@@ -180,6 +181,9 @@ func TestRunFewKills(t *testing.T) {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("no %q in the output", line)
 		}
+	}
+	if fast < 2 {
+		t.Errorf("only %d of 3 failovers were faster than the election timeout", fast)
 	}
 	if strings.Count(out.String(), "kill ") != 3 {
 		t.Errorf("output:\n%s", out.String())

@@ -78,19 +78,18 @@ func (r *KVClusterReconciler) podOptions() podOptions {
 // memberView is what the operator sees of one pod.
 type memberView struct {
 	ordinal  int32
+	id       uint64 // raft id of the member at the address of this pod, 0 = none
 	pod      *corev1.Pod
 	podReady bool
 	status   *kvclient.Status
 	err      error
 }
 
-func (v *memberView) id() uint64 { return uint64(v.ordinal) + 1 }
-
 // observation is a snapshot of the cluster from the pods and their /status.
 type observation struct {
 	views   []memberView // index = ordinal, 0..replicas-1
 	leader  *kvclient.Status
-	members []kvclient.Member // as the leader reports them, sorted by id
+	members []kvclient.Member // as the leader reports them, learners too, sorted by id
 	quorum  bool
 	maxLag  uint64
 }
@@ -102,15 +101,27 @@ func (o *observation) leaderID() uint64 {
 	return o.leader.ID
 }
 
-func (o *observation) hasMember(id uint64) bool {
-	return slices.ContainsFunc(o.members, func(m kvclient.Member) bool { return m.ID == id })
+// memberAt returns the raft id of the member with this address, or 0.
+func (o *observation) memberAt(peerURL string) uint64 {
+	for _, m := range o.members {
+		if m.PeerURL == peerURL {
+			return m.ID
+		}
+	}
+	return 0
+}
+
+// voters are the members with a vote.
+func (o *observation) voters() []kvclient.Member {
+	return slices.DeleteFunc(slices.Clone(o.members), func(m kvclient.Member) bool { return m.Learner })
 }
 
 func (o *observation) view(id uint64) *memberView {
-	if id == 0 || id > uint64(len(o.views)) {
+	i := slices.IndexFunc(o.views, func(v memberView) bool { return v.id == id })
+	if id == 0 || i < 0 {
 		return nil
 	}
-	return &o.views[id-1]
+	return &o.views[i]
 }
 
 // responding is true when the member's pod is ready and answers /status.
@@ -134,7 +145,7 @@ func (o *observation) healthy(id uint64) bool {
 
 func (o *observation) readyCount() int32 {
 	var n int32
-	for _, m := range o.members {
+	for _, m := range o.voters() {
 		if o.healthy(m.ID) {
 			n++
 		}
@@ -320,41 +331,44 @@ func (r *KVClusterReconciler) observe(ctx context.Context, kc *keelv1.KVCluster,
 		cctx, cancel := context.WithTimeout(ctx, kvStatusTimeout)
 		v.status, v.err = r.KV.Status(cctx, r.endpoint(kc, v.ordinal))
 		cancel()
-		if v.status != nil && v.status.ID != v.id() {
-			v.err = fmt.Errorf("pod %s reports raft id %d, want %d", v.pod.Name, v.status.ID, v.id())
-			v.status = nil
-		}
 	}
 
 	// The leader is the member that the highest term names, if that member
 	// itself answers and agrees that it leads.
-	var best *kvclient.Status
+	var term uint64
 	for i := range obs.views {
-		st := obs.views[i].status
-		if st == nil || st.Leader == 0 {
-			continue
-		}
-		if best == nil || st.Term > best.Term {
-			best = st
-		}
-	}
-	if best != nil {
-		if lv := obs.view(best.Leader); lv != nil && lv.status != nil && lv.status.Leader == lv.status.ID && lv.status.Term >= best.Term {
-			obs.leader = lv.status
-			// Learners do not vote, so they do not count for quorum.
-			obs.members = slices.DeleteFunc(slices.Clone(lv.status.Members), func(m kvclient.Member) bool { return m.Learner })
-			slices.SortFunc(obs.members, func(a, b kvclient.Member) int { return cmp.Compare(a.ID, b.ID) })
-		}
-	}
-	if obs.leader != nil && len(obs.members) > 0 {
-		var up int32
-		for _, m := range obs.members {
-			if obs.responding(m.ID) {
-				up++
+		if st := obs.views[i].status; st != nil && st.Leader != 0 && st.Term >= term {
+			if st.Term > term {
+				obs.leader = nil
+			}
+			term = st.Term
+			if st.Leader == st.ID {
+				obs.leader = st
 			}
 		}
-		obs.quorum = up >= Quorum(int32(len(obs.members)))
 	}
+	if obs.leader == nil {
+		return obs, nil
+	}
+	obs.members = slices.Clone(obs.leader.Members)
+	slices.SortFunc(obs.members, func(a, b kvclient.Member) int { return cmp.Compare(a.ID, b.ID) })
+	for i := range obs.views {
+		v := &obs.views[i]
+		v.id = obs.memberAt(PeerURL(kc, v.ordinal))
+		if v.status != nil && v.status.ID != v.id {
+			v.err = fmt.Errorf("pod %s reports raft id %d, want %d", v.pod.Name, v.status.ID, v.id)
+			v.status = nil
+		}
+	}
+	// Learners do not vote, so they do not count for the quorum.
+	var up int32
+	voters := obs.voters()
+	for _, m := range voters {
+		if obs.responding(m.ID) {
+			up++
+		}
+	}
+	obs.quorum = up >= Quorum(int32(len(voters)))
 	return obs, nil
 }
 
@@ -368,33 +382,34 @@ func (r *KVClusterReconciler) step(ctx context.Context, kc *keelv1.KVCluster, st
 		return keelv1.PhaseDegraded, "no leader or no quorum; waiting, no action taken", nil
 	}
 	leader := obs.leader.ID
-	leaderURL := r.endpoint(kc, int32(leader)-1)
+	lv := obs.view(leader)
+	if lv == nil {
+		return keelv1.PhaseDegraded, fmt.Sprintf("leader %d has an unknown address; no action taken", leader), nil
+	}
+	leaderURL := r.endpoint(kc, lv.ordinal)
+	last := &obs.views[cur-1]
 
 	// 1. A member was added but the StatefulSet was not raised yet: raise it.
-	if obs.hasMember(uint64(cur) + 1) {
+	if obs.memberAt(PeerURL(kc, cur)) != 0 {
 		return keelv1.PhaseScaling, "raising replicas for an added member", r.setReplicas(ctx, kc, sts, cur+1, "scale_up")
 	}
-	// 2. The highest member was removed but its pod still exists: lower replicas.
-	if want < cur && cur > BootstrapMembers && !obs.hasMember(uint64(cur)) {
+	// 2. The last member was removed but its pod still exists: lower replicas.
+	// This is also right when the cluster must grow, because the disk of this
+	// pod belongs to the removed member. The next pod starts with an empty one.
+	if last.id == 0 && cur > BootstrapMembers {
 		return keelv1.PhaseScaling, "lowering replicas after member removal", r.setReplicas(ctx, kc, sts, cur-1, "scale_down")
 	}
-	// 3. Every pod must be a member. Repair a member that is missing.
-	for id := uint64(1); id <= uint64(cur); id++ {
-		if !obs.hasMember(id) {
-			if !r.allHealthy(obs) {
-				return keelv1.PhaseScaling, fmt.Sprintf("member %d missing; waiting for a healthy cluster", id), nil
-			}
-			logger.Info("adding missing member", "id", id)
-			if err := r.addMember(ctx, kc, leaderURL, id); err != nil {
-				return keelv1.PhaseScaling, "", err
-			}
-			return keelv1.PhaseScaling, fmt.Sprintf("added missing member %d", id), nil
+	// 3. Every pod must be a member. The operator removes only the last one, so
+	// a person did this, and a removed member can never come back with its disk.
+	for i := range obs.views {
+		if v := &obs.views[i]; v.id == 0 {
+			return keelv1.PhaseDegraded, fmt.Sprintf("pod %s is not a member; no action taken", PodName(kc, v.ordinal)), nil
 		}
 	}
-	// 4. Never take a step while a member is down or behind. The highest member
+	// 4. Never take a step while a member is down or behind. The last member
 	// can go although it is not healthy, if all others are: this takes back a
 	// scale-up with a pod that cannot start.
-	if !r.allHealthy(obs) && (want >= cur || !r.allHealthy(obs, uint64(cur))) {
+	if !r.allHealthy(obs) && (want >= cur || !r.allHealthy(obs, last.id)) {
 		// Available stays true (there is a quorum); Degraded here means a
 		// member is down or behind while nothing else is in progress.
 		phase := keelv1.PhaseDegraded
@@ -406,19 +421,30 @@ func (r *KVClusterReconciler) step(ctx context.Context, kc *keelv1.KVCluster, st
 		}
 		return phase, "waiting for all members to be ready and caught up", nil
 	}
-	// 5. Scale up: add the member to raft first, then raise replicas.
-	if want > cur {
-		id := uint64(cur) + 1
-		logger.Info("scale up", "id", id)
-		if err := r.addMember(ctx, kc, leaderURL, id); err != nil {
+	// 5. Scale up: add a learner to raft, raise replicas, and give the learner
+	// its vote when it has caught up. So a new pod never costs the majority.
+	if want >= cur && len(obs.voters()) < len(obs.members) {
+		logger.Info("promote", "id", last.id)
+		if err := r.admin(ctx, kc, "promote_member", func(ctx context.Context) error {
+			return r.KV.Promote(ctx, leaderURL, last.id)
+		}); err != nil {
 			return keelv1.PhaseScaling, "", err
 		}
-		return keelv1.PhaseScaling, fmt.Sprintf("added member %d", id), r.setReplicas(ctx, kc, sts, cur+1, "scale_up")
+		return keelv1.PhaseScaling, fmt.Sprintf("member %d has a vote now", last.id), nil
 	}
-	// 6. Scale down: move leadership off the highest member, remove it from
-	// raft, then lower replicas.
+	if want > cur {
+		logger.Info("scale up", "pod", PodName(kc, cur))
+		if err := r.admin(ctx, kc, "add_member", func(ctx context.Context) error {
+			return r.KV.AddLearner(ctx, leaderURL, PeerURL(kc, cur))
+		}); err != nil {
+			return keelv1.PhaseScaling, "", err
+		}
+		return keelv1.PhaseScaling, fmt.Sprintf("added a member for pod %s", PodName(kc, cur)), r.setReplicas(ctx, kc, sts, cur+1, "scale_up")
+	}
+	// 6. Scale down: move leadership off the last member, remove it from raft,
+	// then lower replicas.
 	if want < cur {
-		id := uint64(cur)
+		id := last.id
 		if leader == id {
 			to := r.transferTarget(obs, id, sts)
 			if to == 0 {
@@ -428,13 +454,11 @@ func (r *KVClusterReconciler) step(ctx context.Context, kc *keelv1.KVCluster, st
 			return keelv1.PhaseScaling, fmt.Sprintf("leadership moving %d -> %d", id, to), r.transfer(ctx, kc, leaderURL, to)
 		}
 		logger.Info("scale down", "id", id)
-		cctx, cancel := context.WithTimeout(ctx, kvAdminTimeout)
-		err := r.KV.RemoveMember(cctx, leaderURL, id)
-		cancel()
-		if err != nil {
-			return keelv1.PhaseScaling, "", fmt.Errorf("remove member %d: %w", id, err)
+		if err := r.admin(ctx, kc, "remove_member", func(ctx context.Context) error {
+			return r.KV.RemoveMember(ctx, leaderURL, id)
+		}); err != nil {
+			return keelv1.PhaseScaling, "", err
 		}
-		actionsTotal.WithLabelValues(kc.Namespace, kc.Name, "remove_member").Inc()
 		return keelv1.PhaseScaling, fmt.Sprintf("removed member %d", id), r.setReplicas(ctx, kc, sts, cur-1, "scale_down")
 	}
 	// 7. Rolling upgrade: followers one at a time, the leader last.
@@ -444,7 +468,7 @@ func (r *KVClusterReconciler) step(ctx context.Context, kc *keelv1.KVCluster, st
 	}
 	for i := len(outdated) - 1; i >= 0; i-- {
 		v := outdated[i]
-		if v.id() == leader {
+		if v.id == leader {
 			continue
 		}
 		logger.Info("upgrade follower", "pod", v.pod.Name)
@@ -498,8 +522,8 @@ func (r *KVClusterReconciler) transferTarget(obs *observation, from uint64, sts 
 		}
 		return upd, v.status.Applied
 	}
-	for _, m := range obs.members {
-		if m.ID == from || m.ID > uint64(len(obs.views)) || !obs.healthy(m.ID) {
+	for _, m := range obs.voters() {
+		if m.ID == from || !obs.healthy(m.ID) {
 			continue
 		}
 		if best == 0 {
@@ -515,24 +539,19 @@ func (r *KVClusterReconciler) transferTarget(obs *observation, from uint64, sts 
 	return best
 }
 
-func (r *KVClusterReconciler) addMember(ctx context.Context, kc *keelv1.KVCluster, leaderURL string, id uint64) error {
-	cctx, cancel := context.WithTimeout(ctx, kvAdminTimeout)
+// admin makes one call to the leader and counts it.
+func (r *KVClusterReconciler) admin(ctx context.Context, kc *keelv1.KVCluster, action string, call func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, kvAdminTimeout)
 	defer cancel()
-	if err := r.KV.AddMember(cctx, leaderURL, id, PeerURL(kc, id)); err != nil {
-		return fmt.Errorf("add member %d: %w", id, err)
+	if err := call(ctx); err != nil {
+		return fmt.Errorf("%s: %w", action, err)
 	}
-	actionsTotal.WithLabelValues(kc.Namespace, kc.Name, "add_member").Inc()
+	actionsTotal.WithLabelValues(kc.Namespace, kc.Name, action).Inc()
 	return nil
 }
 
 func (r *KVClusterReconciler) transfer(ctx context.Context, kc *keelv1.KVCluster, leaderURL string, to uint64) error {
-	cctx, cancel := context.WithTimeout(ctx, kvAdminTimeout)
-	defer cancel()
-	if err := r.KV.TransferLeader(cctx, leaderURL, to); err != nil {
-		return fmt.Errorf("transfer leadership to %d: %w", to, err)
-	}
-	actionsTotal.WithLabelValues(kc.Namespace, kc.Name, "transfer_leader").Inc()
-	return nil
+	return r.admin(ctx, kc, "transfer_leader", func(ctx context.Context) error { return r.KV.TransferLeader(ctx, leaderURL, to) })
 }
 
 func (r *KVClusterReconciler) setReplicas(ctx context.Context, kc *keelv1.KVCluster, sts *appsv1.StatefulSet, n int32, action string) error {
@@ -566,7 +585,7 @@ func (r *KVClusterReconciler) updateStatus(ctx context.Context, kc *keelv1.KVClu
 	}
 	st.ReadyReplicas = obs.readyCount()
 	st.Members = nil
-	for _, m := range obs.members {
+	for _, m := range obs.voters() {
 		st.Members = append(st.Members, keelv1.Member{ID: int64(m.ID), PeerURL: m.PeerURL, Ready: obs.healthy(m.ID)})
 	}
 
@@ -581,7 +600,7 @@ func (r *KVClusterReconciler) updateStatus(ctx context.Context, kc *keelv1.KVClu
 	}
 	meta.SetStatusCondition(&st.Conditions, prog)
 
-	membersGauge.WithLabelValues(kc.Namespace, kc.Name).Set(float64(len(obs.members)))
+	membersGauge.WithLabelValues(kc.Namespace, kc.Name).Set(float64(len(st.Members)))
 	readyMembersGauge.WithLabelValues(kc.Namespace, kc.Name).Set(float64(st.ReadyReplicas))
 	leaderGauge.WithLabelValues(kc.Namespace, kc.Name).Set(float64(obs.leaderID()))
 	q := 0.0

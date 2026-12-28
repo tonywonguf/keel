@@ -47,30 +47,21 @@ const (
 )
 
 // startScript computes the flags of keel-kv from the pod name, because all
-// pods of a StatefulSet share one template. Pod <name>-<i> gets --id=<i+1>.
-// It runs under the busybox shell that the "tools" init container copies in,
-// because the keel-kv image is distroless and has no shell.
-// Pods 0..2 bootstrap with peers 1..3. A pod with ordinal i >= 3 joins with
-// --join and peers 1..i+1 (the members that exist when it is added, because
-// the operator adds members in ordinal order, one at a time).
+// pods of a StatefulSet share one template. It runs under the busybox shell that
+// the "tools" init container copies in, because the keel-kv image is distroless
+// and has no shell.
+// Pods 0..2 start the cluster as members 1..3. A later pod asks these three for
+// its raft id: a raft id is used one time, but a pod name comes back when the
+// cluster shrinks and grows again.
 const startScript = `set -e
 ORD="${POD_NAME##*-}"
-ID=$((ORD + 1))
-BOOT=3
-JOIN=""
-N="$BOOT"
-if [ "$ORD" -ge "$BOOT" ]; then
-  JOIN="--join"
-  N="$ID"
+url() { echo "http://${KEEL_CLUSTER}-$1.${KEEL_CLUSTER}-peer.${POD_NAMESPACE}.svc:2380"; }
+if [ "$ORD" -lt 3 ]; then
+  WHO="--id=$((ORD + 1))"
+else
+  WHO="--join --peer-url=$(url "$ORD")"
 fi
-PEERS=""
-i=0
-while [ "$i" -lt "$N" ]; do
-  if [ -n "$PEERS" ]; then PEERS="$PEERS,"; fi
-  PEERS="${PEERS}$((i + 1))=http://${KEEL_CLUSTER}-${i}.${KEEL_CLUSTER}-peer.${POD_NAMESPACE}.svc:2380"
-  i=$((i + 1))
-done
-exec keel-kv --id="$ID" --client-addr=:8080 --peer-addr=:2380 --peers "$PEERS" --data-dir=/data $JOIN $KEEL_EXTRA_ARGS
+exec keel-kv $WHO --client-addr=:8080 --peer-addr=:2380 --peers "1=$(url 0),2=$(url 1),3=$(url 2)" --data-dir=/data $KEEL_EXTRA_ARGS
 `
 
 // Labels returns the labels of all objects of a cluster.
@@ -98,9 +89,9 @@ func podHost(kc *keelv1.KVCluster, ordinal int32) string {
 	return fmt.Sprintf("%s.%s.%s.svc", PodName(kc, ordinal), PeerServiceName(kc), kc.Namespace)
 }
 
-// PeerURL is the raft peer URL of the member with the given raft id.
-func PeerURL(kc *keelv1.KVCluster, id uint64) string {
-	return fmt.Sprintf("http://%s:%d", podHost(kc, int32(id)-1), PeerPort)
+// PeerURL is the raft peer URL of the pod with the given ordinal.
+func PeerURL(kc *keelv1.KVCluster, ordinal int32) string {
+	return fmt.Sprintf("http://%s:%d", podHost(kc, ordinal), PeerPort)
 }
 
 // DNSEndpoint is the admin API base URL of the pod with the given ordinal.
@@ -201,7 +192,9 @@ func podTemplate(kc *keelv1.KVCluster, opts podOptions) corev1.PodTemplateSpec {
 					ProbeHandler: corev1.ProbeHandler{
 						HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(ClientPort)},
 					},
-					PeriodSeconds:    5,
+					// A start that reads a long log can miss the first check. The
+					// next pod of an upgrade waits for this one.
+					PeriodSeconds:    1,
 					FailureThreshold: 3,
 				},
 				Resources: kc.Spec.Resources,

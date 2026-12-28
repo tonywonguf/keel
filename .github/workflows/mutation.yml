@@ -43,7 +43,7 @@ jobs:
         run: |
           mkdir -p out /dev/shm/t
           export TMPDIR=/dev/shm/t GOTMPDIR="$RUNNER_TEMP" CGO_ENABLED=0
-          GOFLAGS="$TESTFLAGS" gremlins unleash --workers 2 --test-cpu 2 --test-selection \
+          GOFLAGS="$TESTFLAGS" gremlins unleash --workers 2 --test-cpu 2 --test-selection --test-memory-limit 2G \
             ${DIFF:+--diff "$DIFF"} -E '_test\.go$' -E "$EXCLUDE" -o out/mutation.json "$PACKAGE" | tee out/mutation.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

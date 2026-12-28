@@ -209,6 +209,63 @@ func TestFullDisk(t *testing.T) {
 	write(t, s, "b", 0, "1234567890")
 }
 
+func TestRemoveBeside(t *testing.T) {
+	s := NewSim()
+	write(t, s, "a", 0, "1")
+	write(t, s, "b", 0, "2")
+	var later []func()
+	fs := RemoveBeside(s, func(f func()) { later = append(later, f) })
+	must(t, fs.Remove("a"))
+	if got := content(t, fs, "a"); got != "1" || len(later) != 1 {
+		t.Fatalf("content = %q with %d jobs, want that the file is still there", got, len(later))
+	}
+	later[0]()
+	if names, err := fs.List(); err != nil || !slices.Equal(names, []string{"b"}) {
+		t.Errorf("files = %v, %v", names, err)
+	}
+}
+
+func TestInSteps(t *testing.T) {
+	var want []byte
+	for _, last := range []bool{false, true} {
+		s := NewSim()
+		f, err := s.Create("a")
+		must(t, errors.Join(err, s.SyncDir()))
+		big := InSteps(f, 0)
+		want = nil
+		for i, n := range []int{100, StepSize, 3 * StepSize, StepSize - 100, 7} {
+			p := bytes.Repeat([]byte{byte('a' + i)}, n)
+			if got, err := big.WriteAt(p, int64(len(want))); got != n || err != nil {
+				t.Fatalf("write %d = %d, %v", i, got, err)
+			}
+			want = append(want, p...)
+		}
+		durable := want[:5*StepSize] // 5 steps are full, and 7 bytes wait for the caller
+		if last {
+			must(t, big.Sync())
+			durable = want
+		}
+		if s.LargestSync != StepSize {
+			t.Errorf("one sync had %d bytes, want %d", s.LargestSync, StepSize)
+		}
+		if got := content(t, s.PowerLoss(nil), "a"); got != string(durable) {
+			t.Errorf("%d bytes are durable, want %d", len(got), len(durable))
+		}
+	}
+	// A failed step is an error of the write, and an error says how far it came.
+	s := NewSim()
+	f, err := s.Create("a")
+	must(t, err)
+	s.FailSyncAt = s.Ops() + 2
+	if n, err := InSteps(f, 0).WriteAt(want, 0); n != StepSize || !errors.Is(err, ErrSync) {
+		t.Errorf("write with a failed sync = %d, %v", n, err)
+	}
+	s.Capacity = StepSize + 10
+	if n, err := InSteps(f, 0).WriteAt(want, 0); n != StepSize || !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("write on a full disk = %d, %v", n, err)
+	}
+}
+
 func TestChange(t *testing.T) {
 	s := NewSim()
 	write(t, s, "a", 0, "abc")
@@ -239,5 +296,27 @@ func TestLock(t *testing.T) {
 	must(t, os.WriteFile(dir+"/file", nil, 0o600))
 	if _, err := Lock(dir+"/file", time.Minute); err == nil || errors.Is(err, ErrLocked) {
 		t.Errorf("lock in a file: %v", err)
+	}
+}
+
+type slowSync struct{ File }
+
+func (s slowSync) Sync() error {
+	time.Sleep(2 * time.Millisecond)
+	return s.File.Sync()
+}
+
+// Between two steps the disk is free for others.
+func TestInStepsRests(t *testing.T) {
+	f, err := NewSim().Create("a")
+	must(t, err)
+	const steps = 5
+	for _, rest := range []float64{0, 1, 3} {
+		begin := time.Now()
+		_, err := InSteps(slowSync{f}, rest).WriteAt(make([]byte, steps*StepSize), 0)
+		must(t, err)
+		if least := time.Duration((1 + rest) * steps * 2 * float64(time.Millisecond)); time.Since(begin) < least {
+			t.Errorf("rest %v: %d steps in %v, want %v or more", rest, steps, time.Since(begin), least)
+		}
 	}
 }

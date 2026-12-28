@@ -1,0 +1,21 @@
+commit: 19ba08277056eb7fd174f9800ff0dffec3452c7b
+cpu: AMD EPYC 9V74 80-Core Processor, 4 CPUs
+memory: 15983 MiB
+kernel: 7.0.0-1020-azure
+disk: /dev/nvme0n1p1 ext4   rw,relatime,discard,journal_async_commit,errors=remount-ro,commit=30,data=writeback,  103G free
+NAME     SIZE ROTA MODEL
+nvme0n1  150G    0 MSFT NVMe Accelerator v1.0
+files=1    4 KiB  append + fsync                       p50=259µs    p90=304µs    p99=652µs    max=18.84ms
+files=1    4 KiB  fallocate, overwrite + fdatasync     p50=242µs    p90=282µs    p99=788µs    max=693.388ms
+files=1    4 KiB  zero-filled, overwrite + fdatasync   p50=111µs    p90=123µs    p99=161µs    max=18.276ms
+files=1    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=109µs    p90=127µs    p99=171µs    max=1.236ms
+files=1    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=58µs     p90=76µs     p99=107µs    max=941µs
+files=1  128 KiB  append + fsync                       p50=417µs    p90=1.275ms  p99=8.558ms  max=53.308ms
+files=1  128 KiB  zero-filled, overwrite + fdatasync   p50=180µs    p90=1.443ms  p99=17.78ms  max=97.332ms
+files=3    4 KiB  append + fsync                       p50=344µs    p90=477µs    p99=95.764ms max=514.595ms
+files=3    4 KiB  fallocate, overwrite + fdatasync     p50=277µs    p90=320µs    p99=499µs    max=2.299ms
+files=3    4 KiB  zero-filled, overwrite + fdatasync   p50=113µs    p90=130µs    p99=163µs    max=442µs
+files=3    4 KiB  zero-filled, O_DIRECT + fdatasync    p50=112µs    p90=129µs    p99=216µs    max=4.113ms
+files=3    4 KiB  zero-filled, O_DIRECT + O_DSYNC      p50=60µs     p90=81µs     p99=864µs    max=6.227ms
+files=3  128 KiB  append + fsync                       p50=1.982ms  p90=2.199ms  p99=20.246ms max=102.305ms
+files=3  128 KiB  zero-filled, overwrite + fdatasync   p50=1.846ms  p90=2.004ms  p99=8.687ms  max=184.358ms

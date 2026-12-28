@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,11 +18,13 @@ import (
 // cluster is a set of member processes on loopback.
 type cluster struct {
 	system  string
-	urls    []string // client URL of each member
-	pprof   []string // pprof URL of each member, if it has one
+	urls    []string   // client URL of each member
+	pprof   []string   // pprof URL of each member, if it has one
+	mu      sync.Mutex // for cmds, which a restart replaces
 	cmds    []*exec.Cmd
 	logs    []*os.File
 	stopped sync.Once
+	trace   *tracer      // if set
 	syncs   *syncCounter // counts the sync calls, if set
 }
 
@@ -43,12 +46,21 @@ func (cl *cluster) restart() error {
 		_ = cmd.Wait()
 	}
 	for i, old := range cl.cmds {
-		cl.cmds[i] = newCmd(old.Path, old.Args[1:], cl.logs[i])
-		if err := cl.cmds[i].Start(); err != nil {
+		cmd := newCmd(old.Path, old.Args[1:], cl.logs[i])
+		if err := cmd.Start(); err != nil {
 			return err
 		}
+		cl.mu.Lock()
+		cl.cmds[i] = cmd
+		cl.mu.Unlock()
 	}
 	return nil
+}
+
+func (cl *cluster) pid(i int) int {
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	return cl.cmds[i].Process.Pid
 }
 
 func startCluster(c config, dir string) (*cluster, error) {
@@ -82,7 +94,7 @@ func startCluster(c config, dir string) (*cluster, error) {
 				"--id", fmt.Sprint(i + 1), "--data-dir", data,
 				"--client-addr", client, "--peer-addr", peer, "--peers", strings.Join(peers, ","),
 			}
-			if c.profile != "" {
+			if c.profile != "" || c.trace != "" {
 				addr := fmt.Sprintf("127.0.0.1:%d", port(i, 2))
 				args = append(args, "--pprof-addr", addr)
 				cl.pprof = append(cl.pprof, "http://"+addr)
@@ -129,6 +141,19 @@ func (cl *cluster) stop() {
 	})
 }
 
+// keepLogs copies what the members have logged to files that stay after the run.
+func (cl *cluster) keepLogs(prefix string) {
+	for i, f := range cl.logs {
+		b, err := os.ReadFile(f.Name())
+		if err == nil {
+			err = os.WriteFile(fmt.Sprintf("%s-m%d.log", prefix, i+1), b, 0o644)
+		}
+		if err != nil {
+			log.Printf("log of member %d: %v", i+1, err)
+		}
+	}
+}
+
 // waitReady waits until every member answers a linearizable read.
 func (cl *cluster) waitReady(ctx context.Context, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -152,6 +177,19 @@ func (cl *cluster) waitReady(ctx context.Context, timeout time.Duration) error {
 		}
 	}
 	return nil
+}
+
+// dead says which members do not run any more, and why.
+func (cl *cluster) dead() string {
+	time.Sleep(100 * time.Millisecond) // the error can come before the end of the process
+	var out string
+	for i, cmd := range cl.cmds {
+		var ws syscall.WaitStatus
+		if pid, _ := syscall.Wait4(cmd.Process.Pid, &ws, syscall.WNOHANG, nil); pid == cmd.Process.Pid {
+			out += fmt.Sprintf("\nmember %d ended (exit code %d, signal %d): %s", i+1, ws.ExitStatus(), ws.Signal(), cl.tail(i))
+		}
+	}
+	return out
 }
 
 func (cl *cluster) tail(i int) string {
