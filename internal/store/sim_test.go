@@ -270,7 +270,8 @@ func (w *world) boot(s *simMember, peers map[uint64]string, join bool) {
 	if err != nil {
 		w.fail("member %d: open the log: %v", s.id, err)
 	}
-	m, err := newMember(w.config(s, peers, join), s.disk, st, w.rnd.Uint64())
+	fs := disk.RemoveBeside(s.disk, func(f func()) { s.back = append(s.back, f) })
+	m, err := newMember(w.config(s, peers, join), fs, st, w.rnd.Uint64())
 	if errors.Is(err, disk.ErrPower) {
 		return
 	}
@@ -1060,6 +1061,9 @@ func (w *world) finish() {
 			continue
 		}
 		w.compare(s, s.m.tree.View(s.m.applied), s.m.applied, true)
+		for _, f := range s.back { // the old views are gone now
+			f()
+		}
 		var files, want []string
 		names, _ := s.disk.List()
 		for _, name := range names {

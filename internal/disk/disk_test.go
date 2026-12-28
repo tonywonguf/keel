@@ -209,6 +209,22 @@ func TestFullDisk(t *testing.T) {
 	write(t, s, "b", 0, "1234567890")
 }
 
+func TestRemoveBeside(t *testing.T) {
+	s := NewSim()
+	write(t, s, "a", 0, "1")
+	write(t, s, "b", 0, "2")
+	var later []func()
+	fs := RemoveBeside(s, func(f func()) { later = append(later, f) })
+	must(t, fs.Remove("a"))
+	if got := content(t, fs, "a"); got != "1" || len(later) != 1 {
+		t.Fatalf("content = %q with %d jobs, want that the file is still there", got, len(later))
+	}
+	later[0]()
+	if names, err := fs.List(); err != nil || !slices.Equal(names, []string{"b"}) {
+		t.Errorf("files = %v, %v", names, err)
+	}
+}
+
 func TestInSteps(t *testing.T) {
 	var want []byte
 	for _, last := range []bool{false, true} {

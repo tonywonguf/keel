@@ -50,6 +50,21 @@ type File interface {
 	Close() error
 }
 
+// RemoveBeside returns fs with a Remove that does not wait for the disk: run
+// gets the work. The delete of a file of 16 MiB takes about 1 ms on ext4. Its
+// error is lost, so this is only for files that the next start would delete.
+func RemoveBeside(fs FS, run func(func())) FS { return removeBeside{fs, run} }
+
+type removeBeside struct {
+	FS
+	run func(func())
+}
+
+func (r removeBeside) Remove(name string) error {
+	r.run(func() { _ = r.FS.Remove(name) })
+	return nil
+}
+
 // StepSize limits what one sync of a large file has to write. The disk gives
 // its answers in order, so a sync of the log waits for the one before it. At
 // 200 MB/s this step takes 2.5 ms, and 16 MiB at once would take 80 ms.

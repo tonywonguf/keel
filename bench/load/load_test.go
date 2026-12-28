@@ -281,10 +281,56 @@ func TestNoise(t *testing.T) {
 		{result{OtherCPU: maxOtherCPU}, false},
 		{result{OtherCPU: maxOtherCPU + 0.1}, true},
 		{result{Throttle: 1}, true},
+		{result{WatchMS: maxWatch}, false},
+		{result{WatchMS: maxWatch + 1}, true},
 	} {
 		if got := tc.r.noise(); (got != "") != tc.want {
 			t.Errorf("noise of %+v = %q, want a reason: %v", tc.r, got, tc.want)
 		}
+	}
+}
+
+// A write that takes long counts while it runs and one time after its end.
+func TestDiskWatch(t *testing.T) {
+	w := &diskWatch{end: make(chan struct{}), done: make(chan struct{})}
+	tick, started, release := make(chan time.Time), make(chan bool), make(chan error)
+	go func() {
+		defer close(w.done)
+		w.watch(tick, func() error { started <- true; return <-release })
+	}()
+	if d := w.take(); d != 0 {
+		t.Errorf("nothing was written, but the longest write took %v", d)
+	}
+	tick <- time.Now()
+	<-started
+	time.Sleep(20 * time.Millisecond)
+	if d := w.take(); d < 20*time.Millisecond {
+		t.Errorf("a write that runs since 20 ms: %v", d)
+	}
+	release <- nil
+	tick <- time.Now() // the first write is over
+	<-started
+	if d := w.take(); d < 20*time.Millisecond {
+		t.Errorf("the write that ended: %v", d)
+	}
+	if d := w.take(); d >= 20*time.Millisecond {
+		t.Errorf("the write that ended counts two times: %v", d)
+	}
+	release <- os.ErrClosed
+	if err := w.stop(); err != os.ErrClosed {
+		t.Errorf("stop = %v, want the error of the write", err)
+	}
+	onDisk, err := watchDisk(filepath.Join(t.TempDir(), "watch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); onDisk.take() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no write in 20 s")
+		}
+	}
+	if err := onDisk.stop(); err != nil {
+		t.Error(err)
 	}
 }
 

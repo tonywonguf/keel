@@ -164,7 +164,7 @@ func Start(cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := newMember(cfg, fs, st, rand.Uint64())
+	m, err := newMember(cfg, disk.RemoveBeside(fs, func(f func()) { go f() }), st, rand.Uint64())
 	if err != nil {
 		return nil, errors.Join(err, w.Close())
 	}

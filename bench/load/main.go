@@ -73,6 +73,7 @@ type result struct {
 	P999     float64 `json:"p999_ms"`
 	Max      float64 `json:"max_ms"`
 	SyncMS   float64 `json:"disk_sync_p50_ms"`        // append 4 KiB + fsync, before the run
+	WatchMS  float64 `json:"disk_watch_max_ms"`       // the longest write + sync of the load tool during the point
 	OwnCPU   float64 `json:"own_cpu_cores"`           // cluster and load generator
 	OtherCPU float64 `json:"other_cpu_cores"`         // everything else on the machine
 	WriteMB  float64 `json:"device_write_mb_per_sec"` // of the disk with the data, all programs
@@ -90,12 +91,15 @@ func (r result) noise() string {
 		return fmt.Sprintf("a CPU quota stopped the cluster in %d periods", r.Throttle)
 	case r.OtherCPU > maxOtherCPU:
 		return fmt.Sprintf("other programs used %.1f CPU cores", r.OtherCPU)
+	case r.WatchMS > maxWatch:
+		return fmt.Sprintf("the disk needed %.1f s for one write of the load tool", r.WatchMS/1000)
 	}
 	return ""
 }
 
 const (
 	maxOtherCPU = 1.5              // CPU cores
+	maxWatch    = 1000             // ms
 	maxTries    = 6                // for one point
 	quietWait   = 20 * time.Second // after a noisy try
 )
@@ -195,7 +199,7 @@ func run(ctx context.Context, c config) error {
 	return nil
 }
 
-func oneRun(ctx context.Context, c config, n int) error {
+func oneRun(ctx context.Context, c config, n int) (err error) {
 	dir, err := os.MkdirTemp(c.data, "load-")
 	if err != nil {
 		return err
@@ -205,6 +209,11 @@ func oneRun(ctx context.Context, c config, n int) error {
 	if err != nil {
 		return err
 	}
+	watch, err := watchDisk(filepath.Join(dir, "watch"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, watch.stop()) }()
 	cl, err := startCluster(c, dir)
 	if err != nil {
 		return err
@@ -220,6 +229,7 @@ func oneRun(ctx context.Context, c config, n int) error {
 		for _, clients := range c.clients {
 			for try := 1; ; try++ {
 				var r result
+				watch.take()
 				if op == "restart" {
 					r, err = cl.measureRestart(ctx, c)
 				} else {
@@ -228,7 +238,7 @@ func oneRun(ctx context.Context, c config, n int) error {
 				if err != nil {
 					return fmt.Errorf("%s with %d clients: %w%s", op, clients, err, cl.dead())
 				}
-				r.Run, r.SyncMS = n, sync
+				r.Run, r.SyncMS, r.WatchMS = n, sync, float64(watch.take().Microseconds())/1000
 				if !c.syncs { // noise does not change the count
 					r.Discard = r.noise()
 				}

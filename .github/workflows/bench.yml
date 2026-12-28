@@ -106,6 +106,9 @@ jobs:
               fi
             done
           done 2>&1 | tee out/log.txt
+      - name: Kernel log
+        if: always()
+        run: sudo dmesg --ctime | tail -200 > out/dmesg.txt
       - name: Report
         if: always()
         run: for f in out/*.jsonl; do echo "## $f"; bin/load -report "$f"; done | tee out/report.md
